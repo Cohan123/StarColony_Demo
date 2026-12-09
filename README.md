@@ -88,3 +88,6 @@ gekennzeichneter, austauschbarer Ersatz (`ProvisionalMeshFieldGenerator`)
 hinter der `FieldGenerator`-Schnittstelle implementiert. Details und
 Entscheidungslage: [`docs/REA_GAPS.md`](docs/REA_GAPS.md),
 Architektur: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Gebündelte Analyse & Sitzungsverlauf:
+[`docs/dwarf-fortress-decompile/`](docs/dwarf-fortress-decompile/README.md)
+(DF-Funde, Evidenz-Exporte, Umsetzung, Session 2026-12-09).

@@ -1,0 +1,91 @@
+Ecamo Moòo
+The Universes of Myth
+
+Serpent men
+Bat men
+Olm men
+Antmen
+Cave fish men
+Amphibian men
+Reptile men
+Serpent men
+Bat men
+Rodent men
+The Walled Mine, Dwarves
+ Worship List
+  Oddom Tradesalves, deity: metals, crafts, creation
+  Rimtar, deity: fortresses
+  Lñrit the Rocks of Copper, deity: mountains, caverns
+  Ubbul, deity: wealth
+  Kçrar Cobaltrapid, deity: jewels, the wind
+  Nîkor, deity: death
+  Alron Ironearthen, deity: minerals
+ monarch List
+  [*] Udil Tradefate (b.??? d. 1, Reign Began: 1), *** Original Line, Never Married
+      No Children
+      Worshipped Rimtar (44%)
+  [*] Zasit Townpulled (b.??? d. 2, Reign Began: 2), *** New Line, Never Married
+      No Children
+      Worshipped Oddom Tradesalves (25%)
+  [*] Zasit Hollowgate (b.???, Reign Began: 3), *** New Line, Never Married
+      No Children
+      Worships Oddom Tradesalves (90%)
+The Evils of Luring, Goblins
+ master List
+  [*] Ufalo Musicsilks the Lyrical Bones (b.??? d. 2, Reign Began: 1), *** Original Line, Never Married
+      No Children
+  [*] Bosa Thiefwebbed (b.??? d. 23, Reign Began: 3), *** New Line, Never Married
+      4 Children (out-lived 3 of them) -- Ages at death: 13 (d. 16) (d. 16) (d. 16)
+  [*] Nguslu Maliceglows (b.???, Reign Began: 24), *** New Line, Never Married
+      No Children
+The Aquamarine Unions, Humans
+ Worship List
+  Tegism Streamcrow, deity: plants, animals
+  Serid Strongtops, deity: thunder
+  Uja Ghostcrypt the Dead, deity: death
+  Rislu, deity: revenge
+  Kisho, deity: games, gambling, luck, discipline, order, laws, justice
+  Thefin Shorelined, deity: boundaries
+  Rusna, deity: light
+  Buqui the Sunken Lakes, deity: lakes
+  Lomoth Itchphlegm the Larval, deity: blight
+  Wuspin Silkybrass, deity: mercy, painting
+  Quesa Releasedrelieved, deity: freedom
+ law-giver List
+  [*] Girus Botheredazure (b.??? d. 23, Reign Began: 7), *** Original Line, Married (d. 5)
+      6 Children (out-lived 3 of them) -- Ages at death: (d. 11) (d. 8) 16 (d. 8) 8 6
+      Worshipped Lomoth Itchphlegm the Larval (100%)
+  [*] Stathra Closettouched (b.???, Reign Began: 24), *** New Line, Never Married
+      No Children
+      Worships Buqui the Sunken Lakes (90%)
+  [*] Nac Frameentranced (b.7, Reign Began: 29), *** New Line, Never Married
+      No Children
+      Worships Buqui the Sunken Lakes (50%)
+The Gilded Maw, Elves
+ Worship List
+  Ithithe, force: nature, rivers
+ druid List
+  [*] Ave Waxblushed (b.??? d. 23, Reign Began: 1), *** Original Line, Divorced
+      No Children
+      Worshipped Ithithe (96%)
+  [*] Lida Leafywalls (b.??? d. 28, Reign Began: 24), *** New Line, Never Married
+      No Children
+      Worshipped Ithithe (100%)
+  [*] Eliye Glimmeredrinse (b.2, Reign Began: 29), *** New Line, Never Married
+      No Children
+      Worships Ithithe (92%)
+ princess List
+  [*] Sethe Colorstorm (b.??? d. 3, Reign Began: 1), *** Original Line, Never Married
+      No Children
+      Worshipped Ithithe (96%)
+  [*] Pev¢ Blossomchaste (b.??? d. 23, Reign Began: 4), *** New Line, Married (d. 23)
+      3 Children -- Ages at death: 4 3 0
+      Worshipped Ithithe (93%)
+  [*] Liyçòi Roarbraids (b.???, Reign Began: 24), *** New Line, Never Married
+      No Children
+      Worships Ithithe (100%)
+ queen List
+  [*] Aweme Workeagle (b.???, Reign Began: 1), *** Original Line, Never Married
+      No Children
+      Worships Ithithe (93%)
+Slibikifrager, Kobolds
