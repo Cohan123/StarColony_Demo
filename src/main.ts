@@ -1,0 +1,524 @@
+import { Rng, randomSeedString } from './core/rng';
+import {
+  newGame, enterPlanet, landAt, serializeGame, deserializeGame, deserializeWorld,
+  type GameState,
+} from './save/savegame';
+import { WorldGenerationError, type GeneratedWorld } from './worldgen/generator';
+import { habitabilityScore } from './system/starSystem';
+import { BIOME_COLORS, BIOME_LABELS_DE } from './worldgen/biomes';
+import { BIOME_NAMES, serializeParams } from './worldgen/params';
+import { landingSuitability } from './local/localMap';
+import {
+  BUILDING_DEFS, placeBuilding, removeBuilding, tickColony,
+  energyBalance, housingCapacity, type BuildingType,
+} from './colony/simulation';
+import { SystemView } from './ui/systemView';
+import { WorldView } from './ui/worldView';
+import { ColonyView } from './ui/colonyView';
+
+type ViewName = 'system' | 'world' | 'colony';
+type Tool = BuildingType | 'DEMOLISH';
+
+const SAVE_KEY = 'starcolony-save-v1';
+
+function el<T extends HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Element #${id} fehlt`);
+  return node as T;
+}
+
+class App {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private state: GameState;
+  private world: GeneratedWorld | null = null;
+  private view: ViewName = 'system';
+  private readonly systemView = new SystemView();
+  private readonly worldView = new WorldView();
+  private readonly colonyView = new ColonyView();
+  private selectedPlanetId: number | null = null;
+  private hoverPlanetId: number | null = null;
+  private selectedTile: number | null = null;
+  private hoverTile: number | null = null;
+  private showSuitability = false;
+  private tool: Tool = 'POWER_PLANT';
+  private hoverCell: { x: number; y: number } | null = null;
+  private autoplay = false;
+  private autoTimer: number | null = null;
+  private colonyMsg = '';
+
+  constructor() {
+    this.canvas = el<HTMLCanvasElement>('game-canvas');
+    const ctx = this.canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas-Kontext nicht verfügbar');
+    this.ctx = ctx;
+    const seed = randomSeedString(new Rng(Date.now() & 0xffffffff));
+    this.state = newGame(seed);
+    this.bindEvents();
+    this.refresh();
+  }
+
+  // ---------- Ereignisse ----------
+
+  private bindEvents(): void {
+    document.querySelectorAll<HTMLButtonElement>('#viewnav .navbtn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = btn.dataset.view as ViewName;
+        if (btn.disabled) return;
+        this.view = v;
+        this.refresh();
+      });
+    });
+
+    this.canvas.addEventListener('mousemove', (ev) => this.onMouseMove(ev));
+    this.canvas.addEventListener('click', (ev) => this.onClick(ev));
+
+    el<HTMLButtonElement>('btn-save').addEventListener('click', () => this.saveGame());
+    el<HTMLButtonElement>('btn-load').addEventListener('click', () => this.loadGame());
+    el<HTMLInputElement>('file-load').addEventListener('change', (ev) => this.loadFromFile(ev));
+  }
+
+  private canvasPos(ev: MouseEvent): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: ((ev.clientX - rect.left) / rect.width) * this.canvas.width,
+      y: ((ev.clientY - rect.top) / rect.height) * this.canvas.height,
+    };
+  }
+
+  private onMouseMove(ev: MouseEvent): void {
+    const { x, y } = this.canvasPos(ev);
+    if (this.view === 'system') {
+      this.hoverPlanetId = this.systemView.planetAt(x, y);
+      this.draw();
+    } else if (this.view === 'world' && this.world) {
+      this.hoverTile = this.worldView.tileAt(x, y, this.world);
+      this.draw();
+      this.updateHoverInfo();
+    } else if (this.view === 'colony' && this.state.local) {
+      this.hoverCell = this.colonyView.cellAt(x, y, this.state.local);
+      this.draw();
+      this.updateHoverInfo();
+    }
+  }
+
+  private onClick(ev: MouseEvent): void {
+    const { x, y } = this.canvasPos(ev);
+    if (this.view === 'system') {
+      const id = this.systemView.planetAt(x, y);
+      if (id !== null) {
+        this.selectedPlanetId = id;
+        this.refresh();
+      }
+    } else if (this.view === 'world' && this.world) {
+      const tile = this.worldView.tileAt(x, y, this.world);
+      if (tile !== null) {
+        this.selectedTile = tile;
+        this.refresh();
+      }
+    } else if (this.view === 'colony' && this.state.local && this.state.colony) {
+      const cell = this.colonyView.cellAt(x, y, this.state.local);
+      if (!cell) return;
+      if (this.tool === 'DEMOLISH') {
+        const b = this.state.colony.buildings.find((bb) => bb.x === cell.x && bb.y === cell.y);
+        if (b) {
+          removeBuilding(this.state.colony, b.id);
+          this.colonyMsg = 'Gebäude abgerissen.';
+        } else {
+          this.colonyMsg = 'Kein Gebäude auf dieser Zelle.';
+        }
+      } else {
+        const res = placeBuilding(this.state.colony, this.state.local, this.tool, cell.x, cell.y);
+        this.colonyMsg = res.ok
+          ? `${BUILDING_DEFS[this.tool].labelDe} gebaut.`
+          : `Kann nicht bauen: ${this.placementErrorText(res.error)}`;
+      }
+      this.refresh();
+    }
+  }
+
+  private placementErrorText(e: string): string {
+    switch (e) {
+      case 'OCCUPIED': return 'Zelle bereits belegt';
+      case 'WATER': return 'Wasserzelle';
+      case 'MINE_NEEDS_ORE': return 'Mine braucht Erzreichtum ≥ 40';
+      case 'INSUFFICIENT_ORE': return 'nicht genug Erz';
+      case 'INSUFFICIENT_GOODS': return 'nicht genug Güter';
+      default: return e;
+    }
+  }
+
+  // ---------- Speichern / Laden ----------
+
+  private saveGame(): void {
+    const json = serializeGame(this.state);
+    try { localStorage.setItem(SAVE_KEY, json); } catch { /* ignore quota */ }
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `starcolony-${this.state.systemSeed}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    this.setStatus('Spielstand gespeichert (Download + Browser-Speicher).');
+  }
+
+  private loadGame(): void {
+    const saved = localStorage.getItem(SAVE_KEY);
+    if (saved) {
+      try {
+        this.applyLoaded(deserializeGame(saved));
+        this.setStatus('Spielstand aus Browser-Speicher geladen.');
+        return;
+      } catch (err) {
+        this.setStatus(`Laden fehlgeschlagen: ${err instanceof Error ? err.message : err}`);
+        return;
+      }
+    }
+    el<HTMLInputElement>('file-load').click();
+  }
+
+  private loadFromFile(ev: Event): void {
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    file.text().then((text) => {
+      try {
+        this.applyLoaded(deserializeGame(text));
+        this.setStatus(`Spielstand „${file.name}" geladen.`);
+      } catch (err) {
+        this.setStatus(`Laden fehlgeschlagen: ${err instanceof Error ? err.message : err}`);
+      }
+    }).catch(() => this.setStatus('Datei konnte nicht gelesen werden.'));
+    input.value = '';
+  }
+
+  private applyLoaded(state: GameState): void {
+    this.state = state;
+    this.world = state.world ? deserializeWorld(state.world) : null;
+    this.selectedPlanetId = state.selectedPlanetId;
+    this.selectedTile = state.landingTileIndex;
+    this.view = state.local ? 'colony' : state.world ? 'world' : 'system';
+    this.stopAutoplay();
+    this.refresh();
+  }
+
+  // ---------- Aktionen ----------
+
+  private async enterSelectedPlanet(): Promise<void> {
+    if (this.selectedPlanetId === null) return;
+    const planet = this.state.system.planets.find((p) => p.id === this.selectedPlanetId);
+    if (!planet || !planet.landable) return;
+    this.setStatus(`Weltgenerierung für ${planet.name} läuft (DF-Phasen) …`);
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      this.world = enterPlanet(this.state, planet.id);
+      this.selectedTile = null;
+      this.view = 'world';
+      const w = this.world;
+      this.setStatus(
+        `Welt „${planet.name}" generiert: ${w.fields.width}×${w.fields.height}, `
+        + `${w.attempts} Versuch(e), ${w.rejectionLog.length} Rejection(s).`,
+      );
+    } catch (err) {
+      if (err instanceof WorldGenerationError) {
+        this.setStatus(`Weltgenerierung abgelehnt: ${err.reason} (nach ${err.log.length} Versuchen)`);
+      } else {
+        this.setStatus(`Fehler: ${err instanceof Error ? err.message : err}`);
+      }
+      return;
+    }
+    this.refresh();
+  }
+
+  private landSelected(): void {
+    if (this.selectedTile === null) return;
+    landAt(this.state, this.selectedTile);
+    this.view = 'colony';
+    this.setStatus('Landung erfolgt. Kolonie gegründet — baue zuerst ein Kraftwerk.');
+    this.refresh();
+  }
+
+  private doTick(): void {
+    if (!this.state.local || !this.state.colony) return;
+    const report = tickColony(this.state.colony, this.state.local);
+    this.colonyMsg = `Tag ${this.state.colony.tick}: +${report.minedOre} Erz, +${report.producedGoods} Güter, Energie ${report.energyNet >= 0 ? '+' : ''}${report.energyNet}.`;
+    this.updateResourceBar();
+    this.renderPanel();
+  }
+
+  private toggleAutoplay(): void {
+    if (this.autoplay) {
+      this.stopAutoplay();
+    } else {
+      this.autoplay = true;
+      this.autoTimer = window.setInterval(() => this.doTick(), 1000);
+    }
+    this.renderPanel();
+  }
+
+  private stopAutoplay(): void {
+    this.autoplay = false;
+    if (this.autoTimer !== null) { clearInterval(this.autoTimer); this.autoTimer = null; }
+  }
+
+  // ---------- Zeichnen / Panels ----------
+
+  private refresh(): void {
+    this.updateNav();
+    this.updateResourceBar();
+    this.draw();
+    this.renderPanel();
+    el<HTMLSpanElement>('seed-text').textContent = `System-Seed: ${this.state.systemSeed}`;
+  }
+
+  private draw(): void {
+    if (this.view === 'system') {
+      this.systemView.draw(this.ctx, this.state.system, {
+        selectedPlanetId: this.selectedPlanetId, hoverPlanetId: this.hoverPlanetId,
+      });
+    } else if (this.view === 'world') {
+      if (this.world) {
+        this.worldView.draw(this.ctx, this.world, {
+          selectedTile: this.selectedTile, hoverTile: this.hoverTile, showSuitability: this.showSuitability,
+        });
+      }
+    } else if (this.view === 'colony' && this.state.local) {
+      this.colonyView.draw(this.ctx, this.state.local, this.state.colony, {
+        hoverCell: this.hoverCell, selectedTool: this.tool,
+      });
+    }
+  }
+
+  private updateNav(): void {
+    document.querySelectorAll<HTMLButtonElement>('#viewnav .navbtn').forEach((btn) => {
+      const v = btn.dataset.view as ViewName;
+      btn.disabled = (v === 'world' && !this.state.world) || (v === 'colony' && !this.state.local);
+      btn.classList.toggle('active', v === this.view);
+    });
+    el<HTMLDivElement>('resources').classList.toggle('hidden', !this.state.colony);
+  }
+
+  private updateResourceBar(): void {
+    const c = this.state.colony;
+    if (!c) return;
+    const e = energyBalance(c);
+    el('res-ore').textContent = String(Math.floor(c.ore));
+    el('res-goods').textContent = String(Math.floor(c.goods));
+    el('res-energy').textContent = String(e.used);
+    el('res-energycap').textContent = String(e.produced);
+    el('res-pop').textContent = String(c.population);
+    el('res-housing').textContent = String(housingCapacity(c));
+    el('res-tick').textContent = String(c.tick);
+  }
+
+  private setStatus(msg: string): void {
+    el<HTMLSpanElement>('status-text').textContent = msg;
+  }
+
+  private renderPanel(): void {
+    if (this.view === 'system') this.renderSystemPanel();
+    else if (this.view === 'world') this.renderWorldPanel();
+    else this.renderColonyPanel();
+  }
+
+  private renderSystemPanel(): void {
+    const sys = this.state.system;
+    const planet = sys.planets.find((p) => p.id === this.selectedPlanetId) ?? null;
+    let html = `
+      <h2>${sys.star.name} — Sonnensystem</h2>
+      <div class="kv">
+        <span class="k">Spektralklasse</span><span class="v">${sys.star.spectralClass} · ${sys.star.tempK} K</span>
+        <span class="k">Leuchtkraft</span><span class="v">${sys.star.luminosity.toFixed(2)} L☉</span>
+        <span class="k">Planeten</span><span class="v">${sys.planets.length}</span>
+        <span class="k">Monde gesamt</span><span class="v">${sys.planets.reduce((a, p) => a + p.moons.length, 0)}</span>
+      </div>
+      <h3>Neues System</h3>
+      <div class="row"><input id="seed-input" type="text" value="${this.state.systemSeed}" /><button id="btn-new-system">Erzeugen</button></div>
+      <p>Seed eingeben und ein deterministisches System erzeugen. Planeten auf der Karte anklicken.</p>`;
+    if (planet) {
+      const hab = habitabilityScore(planet);
+      html += `
+      <h3>${planet.name} ${planet.landable ? '' : '(Gasriese / nicht landbar)'}</h3>
+      <div class="kv">
+        <span class="k">Umlaufbahn</span><span class="v">${planet.orbitAU} AE</span>
+        <span class="k">Radius</span><span class="v">${planet.radiusKm.toLocaleString('de-DE')} km</span>
+        <span class="k">Gravitation</span><span class="v">${planet.gravity.toFixed(2)} g</span>
+        <span class="k">Mitteltemperatur</span><span class="v">${planet.meanTempK} K (${Math.round(planet.meanTempK - 273)} °C)</span>
+        <span class="k">Atmosphäre</span><span class="v">${planet.atmosphere} · ${planet.pressureBar} bar</span>
+        <span class="k">Tektonik / Hydrologie</span><span class="v">${planet.tectonicActivity} / ${planet.hydrology}</span>
+        <span class="k">Erzreichtum</span><span class="v">${planet.oreRichness} / 100</span>
+        <span class="k">Monde</span><span class="v">${planet.moons.map((m) => m.name).join(', ') || '—'}</span>
+      </div>
+      <p>Bewohnbarkeit</p>
+      <div class="meter"><div style="width:${hab}%"></div></div>
+      <div class="row" style="margin-top:12px">
+        <button id="btn-enter-planet" class="primary" ${planet.landable ? '' : 'disabled'}>Planet betreten — Welt generieren</button>
+      </div>
+      ${planet.landable ? '' : '<p>Gasriesen und Extremplaneten sind nicht landbar.</p>'}`;
+    } else {
+      html += '<p>Kein Planet gewählt. Klicke einen Planeten in der Karte an.</p>';
+    }
+    el<HTMLDivElement>('panel-content').innerHTML = html;
+    el<HTMLButtonElement>('btn-new-system').addEventListener('click', () => {
+      const seed = el<HTMLInputElement>('seed-input').value.trim() || randomSeedString(new Rng(Date.now() & 0xffffffff));
+      this.state = newGame(seed);
+      this.world = null;
+      this.selectedPlanetId = null;
+      this.selectedTile = null;
+      this.view = 'system';
+      this.stopAutoplay();
+      this.setStatus(`Sonnensystem „${this.state.system.star.name}" erzeugt (Seed ${seed}).`);
+      this.refresh();
+    });
+    const enterBtn = document.getElementById('btn-enter-planet');
+    if (enterBtn) enterBtn.addEventListener('click', () => void this.enterSelectedPlanet());
+  }
+
+  private tileInfoHtml(idx: number): string {
+    const w = this.world!;
+    const f = w.fields;
+    const g = w.geology[idx];
+    const biome = w.biomes[idx];
+    const suit = landingSuitability(w, idx);
+    const water = w.river[idx] ? 'Fluss' : w.lake[idx] ? 'See' : biome === 'OCEAN' ? 'Ozean' : '—';
+    return `
+      <div class="kv">
+        <span class="k">Position</span><span class="v">(${idx % f.width}, ${Math.floor(idx / f.width)})</span>
+        <span class="k">Biom</span><span class="v">${BIOME_LABELS_DE[biome]}</span>
+        <span class="k">Elevation (DF 0–400)</span><span class="v">${f.elevation[idx]}</span>
+        <span class="k">Regen</span><span class="v">${f.rainfall[idx]} / 100</span>
+        <span class="k">Temperatur</span><span class="v">${f.temperature[idx]}</span>
+        <span class="k">Drainage</span><span class="v">${f.drainage[idx]} / 100</span>
+        <span class="k">Vulkanismus</span><span class="v">${f.volcanism[idx]} / 100</span>
+        <span class="k">Savagery</span><span class="v">${f.savagery[idx]} / 100</span>
+        <span class="k">Gestein</span><span class="v">${g.rockName}${g.flux ? ' (Flux)' : ''}${g.aquifer ? ' · Aquifer' : ''}</span>
+        <span class="k">Erzreichtum</span><span class="v">${g.oreRichness} / 100</span>
+        <span class="k">Gewässer</span><span class="v">${water}</span>
+        <span class="k">Good/Evil</span><span class="v">${w.affinity[idx] > 0 ? `+${w.affinity[idx]} (gut)` : w.affinity[idx] < 0 ? `${w.affinity[idx]} (böse)` : 'neutral'}</span>
+      </div>
+      <p>Landeignung</p>
+      <div class="meter"><div style="width:${suit}%"></div></div>
+      <p style="text-align:right"><b>${suit} / 100</b></p>`;
+  }
+
+  private renderWorldPanel(): void {
+    if (!this.world) return;
+    const w = this.world;
+    const legend = BIOME_NAMES.map((b) => `
+      <div class="legend"><span class="sw" style="background:${BIOME_COLORS[b]}"></span><span>${BIOME_LABELS_DE[b]}</span><span class="n">${w.stats.biomeTiles[b]}</span></div>`).join('');
+    const canLand = this.selectedTile !== null && landingSuitability(w, this.selectedTile) > 0;
+    el<HTMLDivElement>('panel-content').innerHTML = `
+      <h2>Planet ${this.state.system.planets[this.state.selectedPlanetId ?? 0]?.name ?? ''} — Landeplatz wählen</h2>
+      <p>Wie das Embark-System: Fahre über die Karte, um Klima, Gelände und Ressourcen eines Tiles zu prüfen, klicke zur Auswahl. Grün = Eignung.</p>
+      <label><input id="chk-suit" type="checkbox" ${this.showSuitability ? 'checked' : ''} /> Eignungs-Overlay</label>
+      <h3>Gewähltes Tile</h3>
+      <div id="tile-info">${this.selectedTile !== null ? this.tileInfoHtml(this.selectedTile) : '<p>Noch kein Tile gewählt.</p>'}</div>
+      <div class="row"><button id="btn-land" class="primary" ${canLand ? '' : 'disabled'}>Hier landen und Kolonie gründen</button></div>
+      <h3>Weltfakten</h3>
+      <div class="kv">
+        <span class="k">Größe</span><span class="v">${w.fields.width}×${w.fields.height}</span>
+        <span class="k">Versuche / Rejections</span><span class="v">${w.attempts} / ${w.rejectionLog.length}</span>
+        <span class="k">Peaks / Vulkane</span><span class="v">${w.peaks.length} / ${w.volcanoes.length}</span>
+        <span class="k">Flüsse / Seen</span><span class="v">${w.stats.riverCount} / ${w.lake ? countOnes(w.lake) : 0}</span>
+        <span class="k">Subregionen</span><span class="v">${w.stats.subregionCount} (Cap ${w.params.subregionMax})</span>
+        <span class="k">Preset</span><span class="v">${w.params.title}</span>
+      </div>
+      <h3>Biome</h3>
+      ${legend}
+      <div class="row"><button id="btn-copy-params">DF-Parameter kopieren</button></div>`;
+    el<HTMLInputElement>('chk-suit').addEventListener('change', (ev) => {
+      this.showSuitability = (ev.target as HTMLInputElement).checked;
+      this.draw();
+    });
+    const landBtn = document.getElementById('btn-land');
+    if (landBtn) landBtn.addEventListener('click', () => this.landSelected());
+    el<HTMLButtonElement>('btn-copy-params').addEventListener('click', () => {
+      void navigator.clipboard?.writeText(serializeParams(w.params))
+        .then(() => this.setStatus('DF-Weltgen-Parameter in Zwischenablage kopiert.'))
+        .catch(() => this.setStatus('Kopieren nicht möglich (Browser-Recht).'));
+    });
+  }
+
+  private updateHoverInfo(): void {
+    const host = document.getElementById('tile-info');
+    if (!host) return;
+    const target = this.view === 'world' ? this.hoverTile : null;
+    if (target !== null && this.world) host.innerHTML = this.tileInfoHtml(target);
+    const cellHost = document.getElementById('cell-info');
+    if (cellHost && this.view === 'colony' && this.state.local && this.hoverCell) {
+      const t = this.state.local.tiles[this.hoverCell.y * this.state.local.width + this.hoverCell.x];
+      const b = this.state.colony?.buildings.find((bb) => bb.x === t.x && bb.y === t.y);
+      cellHost.innerHTML = `
+        <div class="kv">
+          <span class="k">Zelle</span><span class="v">(${t.x}, ${t.y})</span>
+          <span class="k">Biom</span><span class="v">${BIOME_LABELS_DE[t.biome]}</span>
+          <span class="k">Elevation</span><span class="v">${t.elevation}</span>
+          <span class="k">Gestein</span><span class="v">${t.rockName}${t.flux ? ' (Flux)' : ''}</span>
+          <span class="k">Erzreichtum</span><span class="v">${t.oreRichness} / 100</span>
+          <span class="k">Gewässer</span><span class="v">${t.water}</span>
+          <span class="k">Gebäude</span><span class="v">${b ? BUILDING_DEFS[b.type].labelDe : '—'}</span>
+        </div>`;
+    }
+  }
+
+  private renderColonyPanel(): void {
+    if (!this.state.local || !this.state.colony) return;
+    const c = this.state.colony;
+    const e = energyBalance(c);
+    const tools: Array<{ id: Tool; label: string; sub: string }> = [
+      ...(['MINE', 'FACTORY', 'POWER_PLANT', 'STORAGE', 'HABITAT'] as BuildingType[]).map((t) => ({
+        id: t as Tool,
+        label: BUILDING_DEFS[t].labelDe,
+        sub: `${BUILDING_DEFS[t].costOre} Erz · ${BUILDING_DEFS[t].costGoods} Güter`,
+      })),
+      { id: 'DEMOLISH', label: 'Abriss', sub: 'Gebäude entfernen' },
+    ];
+    el<HTMLDivElement>('panel-content').innerHTML = `
+      <h2>Kolonie — Tag ${c.tick}</h2>
+      <div class="kv">
+        <span class="k">Erz / Güter</span><span class="v">${Math.floor(c.ore)} / ${Math.floor(c.goods)} (Lager ${storageCapText(c)})</span>
+        <span class="k">Energie (Verbrauch/Produktion)</span><span class="v">${e.used} / ${e.produced} (${e.net >= 0 ? '+' : ''}${e.net})</span>
+        <span class="k">Bevölkerung / Wohnraum</span><span class="v">${c.population} / ${housingCapacity(c)}</span>
+        <span class="k">Gebäude</span><span class="v">${c.buildings.length}</span>
+      </div>
+      <h3>Zelle</h3>
+      <div id="cell-info"><p>Zeige auf eine Zelle der Karte.</p></div>
+      <h3>Bauen</h3>
+      <div class="palette">
+        ${tools.map((t) => `<button data-tool="${t.id}" class="${this.tool === t.id ? 'selected' : ''}">${t.label}<small>${t.sub}</small></button>`).join('')}
+      </div>
+      <p id="tool-desc">${this.tool === 'DEMOLISH' ? 'Klicke ein Gebäude zum Abreißen.' : BUILDING_DEFS[this.tool as BuildingType].description}</p>
+      <div class="row">
+        <button id="btn-tick" class="primary">▶ Nächster Tag</button>
+        <button id="btn-auto">${this.autoplay ? '⏸ Auto aus' : 'Auto an'}</button>
+      </div>
+      <p id="colony-msg">${this.colonyMsg}</p>
+      <h3>So funktioniert die Kolonie</h3>
+      <p>1) Kraftwerk bauen (Energie). 2) Mine auf Zelle mit Erz ≥ 40 (dunkler Punkt / Zellinfo). 3) Fabrik wandelt Erz in Güter — nur bei Energieüberschuss. 4) Wohngebäude lassen Bevölkerung wachsen, wenn Güter vorhanden sind. Start-Erz/-Güter: 120/60.</p>`;
+    document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.tool = btn.dataset.tool as Tool;
+        this.renderPanel();
+        this.draw();
+      });
+    });
+    el<HTMLButtonElement>('btn-tick').addEventListener('click', () => this.doTick());
+    el<HTMLButtonElement>('btn-auto').addEventListener('click', () => this.toggleAutoplay());
+  }
+}
+
+function storageCapText(c: GameState['colony']): string {
+  if (!c) return '—';
+  let cap = 100;
+  for (const b of c.buildings) cap += BUILDING_DEFS[b.type].storageBonus;
+  return String(cap);
+}
+
+function countOnes(arr: Uint8Array): number {
+  let n = 0;
+  for (const v of arr) n += v;
+  return n;
+}
+
+new App();

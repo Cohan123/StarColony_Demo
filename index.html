@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StarColony — Koloniesimulation</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar">
+        <div class="brand">STARCOLONY</div>
+        <nav id="viewnav">
+          <button data-view="system" class="navbtn active">Sonnensystem</button>
+          <button data-view="world" class="navbtn" disabled>Planet / Embark</button>
+          <button data-view="colony" class="navbtn" disabled>Kolonie</button>
+        </nav>
+        <div id="resources" class="hidden">
+          <span>⬡ Erz <b id="res-ore">0</b></span>
+          <span>⚙ Güter <b id="res-goods">0</b></span>
+          <span>⚡ Energie <b id="res-energy">0</b>/<b id="res-energycap">0</b></span>
+          <span>👥 Bevölkerung <b id="res-pop">0</b>/<b id="res-housing">0</b></span>
+          <span>🕐 Tag <b id="res-tick">0</b></span>
+        </div>
+        <div class="savebox">
+          <button id="btn-save">Speichern</button>
+          <button id="btn-load">Laden</button>
+          <input id="file-load" type="file" accept=".json,application/json" class="hidden" />
+        </div>
+      </header>
+
+      <main id="main">
+        <section id="stage">
+          <canvas id="game-canvas" width="960" height="640"></canvas>
+        </section>
+        <aside id="sidepanel">
+          <div id="panel-content"></div>
+        </aside>
+      </main>
+
+      <footer id="statusbar">
+        <span id="status-text">Neues Sonnensystem wird erzeugt …</span>
+        <span id="seed-text"></span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

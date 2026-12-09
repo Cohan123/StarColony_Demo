@@ -1,0 +1,19 @@
+{
+  "name": "starcolony",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Interaktive Weltraum- und Koloniesimulation. Planetare Weltgenerierung nach den parametertreu analysierten Mechaniken von Dwarf Fortress 53.16 (siehe docs/REA_GAPS.md).",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0",
+    "vitest": "^3.0.0"
+  }
+}
