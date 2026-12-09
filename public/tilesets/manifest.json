@@ -1,0 +1,107 @@
+{
+  "generator": "crunchytile.com (tools/generate-tilesets.mjs)",
+  "license": "CC0",
+  "tile": 32,
+  "cols": 8,
+  "layers": {
+    "ocean": {
+      "file": "ocean.png",
+      "preset": "World: ocean",
+      "width": 256,
+      "height": 768,
+      "palette": 7,
+      "blocks": 4,
+      "variants": 3
+    },
+    "shallows": {
+      "file": "shallows.png",
+      "preset": "World: shallows",
+      "width": 256,
+      "height": 768,
+      "palette": 7,
+      "blocks": 4,
+      "variants": 3
+    },
+    "beach": {
+      "file": "beach.png",
+      "preset": "World: beach",
+      "width": 256,
+      "height": 768,
+      "palette": 7,
+      "blocks": 4,
+      "variants": 3
+    },
+    "plains": {
+      "file": "plains.png",
+      "preset": "World: plains",
+      "width": 256,
+      "height": 768,
+      "palette": 14,
+      "blocks": 4,
+      "variants": 3
+    },
+    "desert": {
+      "file": "desert.png",
+      "preset": "World: desert",
+      "width": 256,
+      "height": 768,
+      "palette": 8,
+      "blocks": 4,
+      "variants": 3
+    },
+    "glacier": {
+      "file": "glacier.png",
+      "preset": "World: snow",
+      "width": 256,
+      "height": 768,
+      "palette": 8,
+      "blocks": 4,
+      "variants": 3
+    },
+    "tundra": {
+      "file": "tundra.png",
+      "preset": "World: snow",
+      "width": 256,
+      "height": 768,
+      "palette": 8,
+      "blocks": 4,
+      "variants": 3
+    },
+    "swamp": {
+      "file": "swamp.png",
+      "preset": "World: swamp",
+      "width": 256,
+      "height": 768,
+      "palette": 14,
+      "blocks": 4,
+      "variants": 3
+    },
+    "forest": {
+      "file": "forest.png",
+      "preset": "World: forest",
+      "width": 256,
+      "height": 768,
+      "palette": 7,
+      "blocks": 4,
+      "variants": 3
+    },
+    "hills": {
+      "file": "hills.png",
+      "preset": "World: hills",
+      "width": 256,
+      "height": 768,
+      "palette": 7,
+      "blocks": 4,
+      "variants": 3
+    },
+    "mountains": {
+      "file": "mountains.png",
+      "preset": "World: mountains",
+      "width": 256,
+      "height": 768,
+      "palette": 7,
+      "blocks": 4,
+      "variants": 3
+    }
+  }
+}

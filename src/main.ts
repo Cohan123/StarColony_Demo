@@ -15,11 +15,18 @@ import {
 import { SystemView } from './ui/systemView';
 import { WorldView } from './ui/worldView';
 import { ColonyView } from './ui/colonyView';
+import { loadTilesets } from './ui/tileset';
+import { decorForCell, hash01, landscapeProfile, type DecorKind } from './ui/landscape';
 
 type ViewName = 'system' | 'world' | 'colony';
 type Tool = BuildingType | 'DEMOLISH';
 
 const SAVE_KEY = 'starcolony-save-v1';
+
+const DECOR_LABELS_DE: Record<DecorKind, string> = {
+  pine: 'Nadelbaum', oak: 'Laubbaum', bush: 'Strauch', rock: 'Felsblock',
+  crystal: 'Erzkristalle', cactus: 'Kaktus', reed: 'Schilf', tuft: 'Grasbüschel', snowdrift: 'Schneeverwehung',
+};
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -56,6 +63,8 @@ class App {
     this.state = newGame(seed);
     this.bindEvents();
     this.refresh();
+    // Oberflächen-Sheets laden; bis dahin zeichnen die Views Farbflächen.
+    loadTilesets(() => this.draw());
   }
 
   // ---------- Ereignisse ----------
@@ -71,7 +80,12 @@ class App {
     });
 
     this.canvas.addEventListener('mousemove', (ev) => this.onMouseMove(ev));
+    this.canvas.addEventListener('mousedown', (ev) => this.onMouseDown(ev));
+    this.canvas.addEventListener('mouseup', (ev) => this.onMouseUp(ev));
     this.canvas.addEventListener('click', (ev) => this.onClick(ev));
+    this.canvas.addEventListener('wheel', (ev) => this.onWheel(ev), { passive: false });
+    this.canvas.addEventListener('dblclick', () => this.resetZoom());
+    document.addEventListener('keydown', (ev) => this.onKeyDown(ev));
 
     el<HTMLButtonElement>('btn-save').addEventListener('click', () => this.saveGame());
     el<HTMLButtonElement>('btn-load').addEventListener('click', () => this.loadGame());
@@ -86,8 +100,91 @@ class App {
     };
   }
 
+  // --- Zoom/Pan (Welt- und Kolonieansicht) ---
+  private panStart: { x: number; y: number } | null = null;
+  private panLast: { x: number; y: number } | null = null;
+  private panMoved = false;
+  private suppressClick = false;
+
+  private activeCamera(): { zoomAt(px: number, py: number, f: number): void; panBy(dx: number, dy: number): void; resetCamera(): void } | null {
+    if (this.view === 'world') return this.worldView;
+    if (this.view === 'colony') return this.colonyView;
+    return null;
+  }
+
+  private resetZoom(): void {
+    const cam = this.activeCamera();
+    if (!cam) return;
+    cam.resetCamera();
+    this.draw();
+    this.updateHoverInfo();
+  }
+
+  private zoomAtCenter(factor: number): void {
+    const cam = this.activeCamera();
+    if (!cam) return;
+    cam.zoomAt(this.canvas.width / 2, this.canvas.height / 2, factor);
+    this.draw();
+  }
+
+  private bindZoomButtons(): void {
+    const inBtn = document.getElementById('btn-zoom-in');
+    const outBtn = document.getElementById('btn-zoom-out');
+    const resetBtn = document.getElementById('btn-zoom-reset');
+    inBtn?.addEventListener('click', () => this.zoomAtCenter(1.4));
+    outBtn?.addEventListener('click', () => this.zoomAtCenter(1 / 1.4));
+    resetBtn?.addEventListener('click', () => this.resetZoom());
+  }
+
+  private onWheel(ev: WheelEvent): void {
+    const cam = this.activeCamera();
+    if (!cam) return;
+    ev.preventDefault();
+    const { x, y } = this.canvasPos(ev);
+    cam.zoomAt(x, y, ev.deltaY < 0 ? 1.25 : 0.8);
+    // Hover unter dem Cursor neu bestimmen (Zoom ändert die Abbildung).
+    if (this.view === 'world' && this.world) this.hoverTile = this.worldView.tileAt(x, y, this.world);
+    else if (this.view === 'colony' && this.state.local) this.hoverCell = this.colonyView.cellAt(x, y, this.state.local);
+    this.draw();
+    this.updateHoverInfo();
+  }
+
+  private onMouseDown(ev: MouseEvent): void {
+    if (ev.button !== 0 || !this.activeCamera()) return;
+    const pos = this.canvasPos(ev);
+    this.panStart = pos;
+    this.panLast = pos;
+    this.panMoved = false;
+  }
+
+  private onMouseUp(ev: MouseEvent): void {
+    if (ev.button !== 0) return;
+    if (this.panMoved) this.suppressClick = true;
+    this.panStart = null;
+    this.panLast = null;
+    this.panMoved = false;
+  }
+
+  private onKeyDown(ev: KeyboardEvent): void {
+    const target = ev.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    if (ev.key === '+' || ev.key === '=') this.zoomAtCenter(1.3);
+    else if (ev.key === '-') this.zoomAtCenter(1 / 1.3);
+    else if (ev.key === '0') this.resetZoom();
+  }
+
   private onMouseMove(ev: MouseEvent): void {
     const { x, y } = this.canvasPos(ev);
+    // Drag-Schwenk: ab 4 px Bewegung als Pan werten (Click wird unterdrückt).
+    const cam = this.activeCamera();
+    if (cam && this.panStart && this.panLast) {
+      const total = Math.hypot(x - this.panStart.x, y - this.panStart.y);
+      if (total > 4) this.panMoved = true;
+      if (this.panMoved) {
+        cam.panBy(x - this.panLast.x, y - this.panLast.y);
+        this.panLast = { x, y };
+      }
+    }
     if (this.view === 'system') {
       this.hoverPlanetId = this.systemView.planetAt(x, y);
       this.draw();
@@ -103,6 +200,7 @@ class App {
   }
 
   private onClick(ev: MouseEvent): void {
+    if (this.suppressClick) { this.suppressClick = false; return; } // war ein Pan-Drag
     const { x, y } = this.canvasPos(ev);
     if (this.view === 'system') {
       const id = this.systemView.planetAt(x, y);
@@ -412,6 +510,8 @@ class App {
       <h2>Planet ${this.state.system.planets[this.state.selectedPlanetId ?? 0]?.name ?? ''} — Landeplatz wählen</h2>
       <p>Wie das Embark-System: Fahre über die Karte, um Klima, Gelände und Ressourcen eines Tiles zu prüfen, klicke zur Auswahl. Grün = Eignung.</p>
       <label><input id="chk-suit" type="checkbox" ${this.showSuitability ? 'checked' : ''} /> Eignungs-Overlay</label>
+      <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
+      <p>Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
       <h3>Gewähltes Tile</h3>
       <div id="tile-info">${this.selectedTile !== null ? this.tileInfoHtml(this.selectedTile) : '<p>Noch kein Tile gewählt.</p>'}</div>
       <div class="row"><button id="btn-land" class="primary" ${canLand ? '' : 'disabled'}>Hier landen und Kolonie gründen</button></div>
@@ -431,6 +531,7 @@ class App {
       this.showSuitability = (ev.target as HTMLInputElement).checked;
       this.draw();
     });
+    this.bindZoomButtons();
     const landBtn = document.getElementById('btn-land');
     if (landBtn) landBtn.addEventListener('click', () => this.landSelected());
     el<HTMLButtonElement>('btn-copy-params').addEventListener('click', () => {
@@ -449,10 +550,20 @@ class App {
     if (cellHost && this.view === 'colony' && this.state.local && this.hoverCell) {
       const t = this.state.local.tiles[this.hoverCell.y * this.state.local.width + this.hoverCell.x];
       const b = this.state.colony?.buildings.find((bb) => bb.x === t.x && bb.y === t.y);
+      const loc = this.state.local;
+      const nearWater = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]]
+        .some(([dx, dy]) => {
+          const nx = t.x + dx, ny = t.y + dy;
+          return nx >= 0 && ny >= 0 && nx < loc.width && ny < loc.height
+            && loc.tiles[ny * loc.width + nx].water !== 'NONE';
+        });
+      const decorKind = decorForCell(t, hash01(loc.parentTileIndex, t.x, t.y), nearWater);
+      const decorLabel = decorKind ? DECOR_LABELS_DE[decorKind] : '—';
       cellHost.innerHTML = `
         <div class="kv">
           <span class="k">Zelle</span><span class="v">(${t.x}, ${t.y})</span>
           <span class="k">Biom</span><span class="v">${BIOME_LABELS_DE[t.biome]}</span>
+          <span class="k">Landschaft</span><span class="v">${decorLabel}</span>
           <span class="k">Elevation</span><span class="v">${t.elevation}</span>
           <span class="k">Gestein</span><span class="v">${t.rockName}${t.flux ? ' (Flux)' : ''}</span>
           <span class="k">Erzreichtum</span><span class="v">${t.oreRichness} / 100</span>
@@ -466,6 +577,10 @@ class App {
     if (!this.state.local || !this.state.colony) return;
     const c = this.state.colony;
     const e = energyBalance(c);
+    const lp = landscapeProfile(this.state.local);
+    const waterText = [
+      lp.hasRiver && 'Fluss', lp.hasLake && 'See', lp.hasOcean && 'Ozean',
+    ].filter(Boolean).join(', ') || '—';
     const tools: Array<{ id: Tool; label: string; sub: string }> = [
       ...(['MINE', 'FACTORY', 'POWER_PLANT', 'STORAGE', 'HABITAT'] as BuildingType[]).map((t) => ({
         id: t as Tool,
@@ -482,6 +597,18 @@ class App {
         <span class="k">Bevölkerung / Wohnraum</span><span class="v">${c.population} / ${housingCapacity(c)}</span>
         <span class="k">Gebäude</span><span class="v">${c.buildings.length}</span>
       </div>
+      <h3>Landschaft</h3>
+      <div class="kv">
+        <span class="k">Vom Landeplatz</span><span class="v">${lp.parentBiomeLabelDe} (Tile ${this.state.local.parentTileX}, ${this.state.local.parentTileY})</span>
+        <span class="k">Vorherrschend hier</span><span class="v">${lp.dominantBiomeLabelDe}</span>
+        <span class="k">Höhenbereich</span><span class="v">${lp.elevationMin}–${lp.elevationMax} (DF)</span>
+        <span class="k">Klima hier (Ø)</span><span class="v">Regen ${lp.meanRainfall} · Temp ${lp.meanTemperature}</span>
+        <span class="k">Gewässer</span><span class="v">${waterText}</span>
+        ${lp.volcanic ? '<span class="k">Geprägt</span><span class="v">vulkanisch (Basalt, Kristalle)</span>' : ''}
+      </div>
+      <p>Baum-, Fels- und Kristall-Deko folgt den Feldern dieses Landeplatzes (Regen/Temperatur/Höhe/Erz je Zelle).</p>
+      <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
+      <p>Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
       <h3>Zelle</h3>
       <div id="cell-info"><p>Zeige auf eine Zelle der Karte.</p></div>
       <h3>Bauen</h3>
@@ -505,6 +632,7 @@ class App {
     });
     el<HTMLButtonElement>('btn-tick').addEventListener('click', () => this.doTick());
     el<HTMLButtonElement>('btn-auto').addEventListener('click', () => this.toggleAutoplay());
+    this.bindZoomButtons();
   }
 }
 

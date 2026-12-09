@@ -31,10 +31,50 @@ src/worldgen/  params.ts (DF-Schema + exakte Presets), fields.ts (Feldkern,
 src/local/     localMap.ts — Tile-Expansion der Embark-Karte (konsistent)
 src/colony/    simulation.ts — Gebäude, Energie, Produktion, Ticks
 src/save/      savegame.ts — vollständiger Spielstand (JSON)
-src/ui/        systemView.ts, worldView.ts, colonyView.ts (Canvas)
+src/ui/        systemView.ts, worldView.ts, colonyView.ts (Canvas),
+               tileset.ts (CrunchyTile-Blob-Autotiling über Layer-Stapel),
+               landscape.ts (Landschafts-Deko + Profil aus den Landeplatz-Feldern),
+               camera.ts (Zoom/Schwenk für Welt- und Kolonieansicht)
 src/main.ts    App-Steuerung, Panels, Speichern/Laden
-tests/         rng, params, biomes, worldgen, system, local/colony/save
+tests/         rng, params, biomes, worldgen, system, local/colony/save, tileset,
+               landscape, camera, local-water
+public/tilesets/  Oberflächen-Sheets (CC0) + manifest.json
+tools/         generate-tilesets.mjs — Sheets aus CrunchyTile-Presets erzeugen
 ```
+
+## Oberflächen-Tilesets (CrunchyTile, CC0)
+
+Welt- und lokale Karte zeichnen Texturen statt Farbflächen: 11 Sheets
+(Ozean, Flachwasser, Strand, Plains, Wüste, Gletscher, Tundra, Sumpf, Wald,
+Hügel, Berge) aus den Overhead-Presets von https://crunchytile.com,
+als transparent geränderte Layer gestapelt (jeder Biotop-Stapel in
+`src/ui/tileset.ts`, nach dem `WORLD_STACK`-Prinzip der Website), Blob-47-
+Autotiling plus Varianten- und Spiegelungs-Hash gegen Wiederholung.
+Neu erzeugen (Module werden von crunchytile.com gecacht):
+
+```bash
+node tools/generate-tilesets.mjs   # schreibt public/tilesets/*.png + manifest.json
+```
+
+Alles Generierte ist CC0 (siehe `public/tilesets/README.txt`). Fallback:
+Zellen < 8 px oder noch nicht geladene Sheets zeichnen die alten Biom-Farbflächen.
+
+Wasser am Landeplatz wird lokal sichtbar: Flüsse als Mäander (inkl.
+Durchfluss von/zu Fluss-Nachbartiles), Seen als Teich um die Tile-Mitte
+(relatives See-Level + Radius) bzw. Ufer-Ellipse bei See-Nachbarn, Ozean
+über Höhen-Schwelle plus Uferstreifen bei Ozean-Nachbarn (`localMap.ts`).
+
+Welt- und Kolonieansicht sind zoom- und schwenkbar: Mausrad (cursorstabil),
+Ziehen, Buttons im Panel, `+`/`-`/`0`, Doppelklick = zurücksetzen. Gezoomte
+Weltkarten (Zellen ≥ 8 px) nutzen dann auch die Tileset-Texturen.
+
+Die Kolonieansicht ist zusätzlich eine Landschaft: Höhenrelief (Hillshade)
+und Deko (Nadel-/Laubbäume, Sträucher, Felsen, Erzkristalle, Kakteen,
+Schilf, Grasbüschel, Schneeverwehungen) folgen den Zellenfeldern des
+Landeplatzes (`src/ui/landscape.ts`) — Vegetation aus Regen/Temperatur,
+Fels aus Elevation/Vulkanismus, Kristalle aus Erzreichtum. Das Kolonie-
+Panel zeigt das abgeleitete Landschaftsprofil (Eltern-Biom, Höhenbereich,
+Klima, Gewässer).
 
 ## Zur Weltgenerierung — wichtig
 

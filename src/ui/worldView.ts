@@ -1,6 +1,8 @@
 import { BIOME_COLORS } from '../worldgen/biomes';
 import type { GeneratedWorld } from '../worldgen/generator';
 import { landingSuitability } from '../local/localMap';
+import { drawTerrainTiles, stackForBiome, WATER_STACK } from './tileset';
+import { GridCamera } from './camera';
 
 export interface WorldViewState {
   selectedTile: number | null;
@@ -8,11 +10,17 @@ export interface WorldViewState {
   showSuitability: boolean;
 }
 
-/** DF-Embark-ähnliche Weltkarte: Biome, Flüsse, Vulkane, Peaks. */
+/** DF-Embark-ähnliche Weltkarte: Biome, Flüsse, Vulkane, Peaks. Zoombar (Kamera). */
 export class WorldView {
   private cell = 4;
   private offX = 0;
   private offY = 0;
+  private readonly camera = new GridCamera(16);
+
+  zoomAt(px: number, py: number, factor: number): void { this.camera.zoomAt(px, py, factor); }
+  panBy(dx: number, dy: number): void { this.camera.panBy(dx, dy); }
+  resetCamera(): void { this.camera.reset(); }
+  getZoom(): number { return this.camera.getZoom(); }
 
   draw(ctx: CanvasRenderingContext2D, world: GeneratedWorld, state: WorldViewState): void {
     const W = ctx.canvas.width, H = ctx.canvas.height;
@@ -20,23 +28,33 @@ export class WorldView {
     ctx.fillStyle = '#05070d';
     ctx.fillRect(0, 0, W, H);
 
-    const availW = W - 24, availH = H - 24;
-    this.cell = Math.max(1, Math.floor(Math.min(availW / w, availH / h)));
-    this.offX = Math.floor((W - this.cell * w) / 2);
-    this.offY = Math.floor((H - this.cell * h) / 2);
+    const view = this.camera.setGrid(world, W, H, w, h);
+    this.cell = view.cell;
+    this.offX = view.offX;
+    this.offY = view.offY;
     const peakSet = new Set(world.peaks);
     const volcanoSet = new Set(world.volcanoes);
 
+    // Farbflächen als Unterlage (auch unter den Layer-Kanten); darüber die
+    // CrunchyTile-Blob-Layer (See-Zellen als Wasser). Fällt weg, solange die
+    // Sheets nicht geladen sind oder die Zellen zu klein wären.
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
         ctx.fillStyle = BIOME_COLORS[world.biomes[i]];
         ctx.fillRect(this.offX + x * this.cell, this.offY + y * this.cell, this.cell, this.cell);
-        if (state.showSuitability && world.biomes[i] !== 'OCEAN') {
-          const s = landingSuitability(world, i);
-          ctx.fillStyle = `rgba(126,224,129,${(s / 100) * 0.55})`;
-          ctx.fillRect(this.offX + x * this.cell, this.offY + y * this.cell, this.cell, this.cell);
-        }
+      }
+    }
+    drawTerrainTiles(ctx, {
+      width: w, height: h, cell: this.cell, offX: this.offX, offY: this.offY,
+      stacks: world.biomes.map((b, i) => (world.lake[i] ? WATER_STACK : stackForBiome(b))),
+    });
+    if (state.showSuitability) {
+      for (let i = 0; i < w * h; i++) {
+        if (world.biomes[i] === 'OCEAN') continue;
+        const s = landingSuitability(world, i);
+        ctx.fillStyle = `rgba(126,224,129,${(s / 100) * 0.55})`;
+        ctx.fillRect(this.offX + (i % w) * this.cell, this.offY + Math.floor(i / w) * this.cell, this.cell, this.cell);
       }
     }
     // Flüsse/Seen als blaue Markierung über dem Biom.
@@ -79,7 +97,8 @@ export class WorldView {
     ctx.fillStyle = '#8fa3c4';
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`${world.params.title} — ${w}×${h} Tiles`, 12, 16);
+    const zoomTxt = this.camera.getZoom() > 1.01 ? ` · Zoom ×${this.camera.getZoom().toFixed(1)}` : '';
+    ctx.fillText(`${world.params.title} — ${w}×${h} Tiles${zoomTxt}`, 12, 16);
   }
 
   tileAt(px: number, py: number, world: GeneratedWorld): number | null {
