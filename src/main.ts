@@ -10,7 +10,7 @@ import { BIOME_NAMES, serializeParams } from './worldgen/params';
 import { landingSuitability } from './local/localMap';
 import {
   BUILDING_DEFS, placeBuilding, removeBuilding, tickColony,
-  energyBalance, housingCapacity, type BuildingType,
+  energyBalance, housingCapacity, buildingAtCell, footprintCells, type BuildingType,
 } from './colony/simulation';
 import { SystemView } from './ui/systemView';
 import { WorldView } from './ui/worldView';
@@ -262,36 +262,53 @@ class App {
     } else if (this.view === 'colony' && this.state.local && this.state.colony) {
       const cell = this.colonyView.cellAt(x, y, this.state.local);
       if (!cell) return;
-      // Bauen/Abriss nur auf der Oberflächen-Ebene der Zelle.
-      const tile = this.state.local.tiles[cell.y * this.state.local.width + cell.x];
-      const top = topLevelForTile(tile);
-      if (this.colonyView.getLevel() !== top) {
-        this.colonyMsg = `Falsche Ebene: Zelle liegt auf ${levelLabel(top)}, Ansicht auf ${levelLabel(this.colonyView.getLevel())}. Mit dem Mausrad die Ebene wechseln.`;
+      // Bauen/Abriss nur auf der Oberflächen-Ebene (der ganzen Grundfläche).
+      if (this.tool === 'DEMOLISH') {
+        const b = buildingAtCell(this.state.colony, cell.x, cell.y);
+        if (!b) {
+          this.colonyMsg = 'Kein Gebäude auf dieser Zelle.';
+          this.refresh();
+          return;
+        }
+        const topD = topLevelForTile(this.state.local.tiles[b.y * this.state.local.width + b.x]);
+        if (this.colonyView.getLevel() !== topD) {
+          this.colonyMsg = `Falsche Ebene: Gebäude steht auf ${levelLabel(topD)}, Ansicht auf ${levelLabel(this.colonyView.getLevel())}. Mit dem Mausrad die Ebene wechseln.`;
+          this.refresh();
+          return;
+        }
+        removeBuilding(this.state.colony, b.id);
+        this.colonyMsg = 'Gebäude abgerissen.';
         this.refresh();
         return;
       }
-      if (this.tool === 'DEMOLISH') {
-        const b = this.state.colony.buildings.find((bb) => bb.x === cell.x && bb.y === cell.y);
-        if (b) {
-          removeBuilding(this.state.colony, b.id);
-          this.colonyMsg = 'Gebäude abgerissen.';
-        } else {
-          this.colonyMsg = 'Kein Gebäude auf dieser Zelle.';
+      {
+        const def = BUILDING_DEFS[this.tool];
+        const cells = footprintCells(this.tool, cell.x, cell.y);
+        const bad = cells.find((c) => c.x < 0 || c.y < 0
+          || c.x >= this.state.local!.width || c.y >= this.state.local!.height
+          || topLevelForTile(this.state.local!.tiles[c.y * this.state.local!.width + c.x]) !== this.colonyView.getLevel());
+        if (bad) {
+          const inB = bad.x >= 0 && bad.y >= 0 && bad.x < this.state.local!.width && bad.y < this.state.local!.height;
+          const topTxt = inB
+            ? levelLabel(topLevelForTile(this.state.local!.tiles[bad.y * this.state.local!.width + bad.x]))
+            : 'außerhalb der Karte';
+          this.colonyMsg = `Kann nicht bauen: Grundfläche (${def.footprintW}×${def.footprintH}) passt hier nicht — Zelle (${bad.x}, ${bad.y}) ist auf ${topTxt}, Ansicht auf ${levelLabel(this.colonyView.getLevel())}.`;
+          this.refresh();
+          return;
         }
-      } else {
-        const res = placeBuilding(this.state.colony, this.state.local, this.tool, cell.x, cell.y);
-        this.colonyMsg = res.ok
-          ? `${BUILDING_DEFS[this.tool].labelDe} gebaut.`
-          : `Kann nicht bauen: ${this.placementErrorText(res.error)}`;
       }
+      const res = placeBuilding(this.state.colony, this.state.local, this.tool, cell.x, cell.y);
+      this.colonyMsg = res.ok
+        ? `${BUILDING_DEFS[this.tool].labelDe} gebaut (${BUILDING_DEFS[this.tool].footprintW}×${BUILDING_DEFS[this.tool].footprintH}).`
+        : `Kann nicht bauen: ${this.placementErrorText(res.error)}`;
       this.refresh();
     }
   }
 
   private placementErrorText(e: string): string {
     switch (e) {
-      case 'OCCUPIED': return 'Zelle bereits belegt';
-      case 'WATER': return 'Wasserzelle';
+      case 'OCCUPIED': return 'Grundfläche belegt (Gebäude überlappt)';
+      case 'WATER': return 'Wasser in der Grundfläche';
       case 'MINE_NEEDS_ORE': return 'Mine braucht Erzreichtum ≥ 40';
       case 'INSUFFICIENT_ORE': return 'nicht genug Erz';
       case 'INSUFFICIENT_GOODS': return 'nicht genug Güter';
@@ -602,7 +619,7 @@ class App {
     const cellHost = document.getElementById('cell-info');
     if (cellHost && this.view === 'colony' && this.state.local && this.hoverCell) {
       const t = this.state.local.tiles[this.hoverCell.y * this.state.local.width + this.hoverCell.x];
-      const b = this.state.colony?.buildings.find((bb) => bb.x === t.x && bb.y === t.y);
+      const b = this.state.colony ? buildingAtCell(this.state.colony, t.x, t.y) : undefined;
       const loc = this.state.local;
       const nearWater = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]]
         .some(([dx, dy]) => {
@@ -640,7 +657,7 @@ class App {
       ...(['MINE', 'FACTORY', 'POWER_PLANT', 'STORAGE', 'HABITAT'] as BuildingType[]).map((t) => ({
         id: t as Tool,
         label: BUILDING_DEFS[t].labelDe,
-        sub: `${BUILDING_DEFS[t].costOre} Erz · ${BUILDING_DEFS[t].costGoods} Güter`,
+        sub: `${BUILDING_DEFS[t].costOre} Erz · ${BUILDING_DEFS[t].costGoods} Güter · ${BUILDING_DEFS[t].footprintW}×${BUILDING_DEFS[t].footprintH}`,
       })),
       { id: 'DEMOLISH', label: 'Abriss', sub: 'Gebäude entfernen' },
     ];

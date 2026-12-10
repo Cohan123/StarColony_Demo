@@ -93,6 +93,20 @@ Das optionale **Ressourcen-Overlay** (Checkbox im Kolonie-Panel) rahmt
 alle abbaubaren Zellen zusätzlich als helle Baken. Legende + Erz-Stufe
 in der Zellinfo (`src/ui/resources.ts`).
 
+Gebäude haben echte Grundflächen mit eigenem Tile-Motiv je Typ
+(Fabrik/Kraftwerk/Lager **4×4**, Mine **2×2**, Wohnhaus **1×1**;
+Klickzelle = Anker oben-links, alle Flächenzellen müssen Land +
+unbelegt sein, Mine-Anker braucht Erz ≥ 40 wie bisher). Motive:
+Fabrik = Sägezahn-Dach + Schornstein/Rauch + Rolltore, Kraftwerk =
+Kühlturm mit Dampf + Reaktorkuppel + Blitzmast, Lager = Wellblechhalle
+mit X-Tür + Containern, Mine = Stollen-Grube mit Strebwerk, Lorenwagen
+und Schienen, Wohnhaus = Satteldach-Haus. Beim Zeigen mit einem
+Bauwerkzeug erscheint ein Geisterbild der Grundfläche (grün =
+platzierbar, rot = belegt/Wasser/Ebene/Kosten). Abriss per Klick auf
+eine beliebige Zelle der Fläche. Kosten/Effekte pro Gebäude
+unverändert. (`src/colony/simulation.ts`, Zeichnung in
+`src/ui/colonyView.ts: drawBuildingArt`.)
+
 Die Kolonieansicht ist zusätzlich eine Landschaft: Höhenrelief (Hillshade)
 und Deko (Nadel-/Laubbäume, Sträucher, Felsen, Erzkristalle, Kakteen,
 Schilf, Grasbüschel, Schneeverwehungen) folgen den Zellenfeldern des

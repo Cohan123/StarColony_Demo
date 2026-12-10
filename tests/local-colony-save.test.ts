@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateWorld } from '../src/worldgen/generator';
 import { POCKET_REGION } from '../src/worldgen/params';
-import { expandLandingTile, landingSuitability } from '../src/local/localMap';
+import { expandLandingTile, landingSuitability, type LocalMap } from '../src/local/localMap';
 import {
   newColony, placeBuilding, tickColony, energyBalance, BUILDING_DEFS,
 } from '../src/colony/simulation';
@@ -44,6 +44,22 @@ describe('Lokale Karte', () => {
 });
 
 describe('Kolonie-Simulation', () => {
+  interface Rect { x: number; y: number; w: number; h: number }
+  const overlapsRect = (a: Rect, b: Rect): boolean =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  /** Anker finden, dessen Grundfläche komplett Land ist und keine `avoid`-Rechtecke schneidet. */
+  function findAnchor(local: LocalMap, fw: number, fh: number, avoid: Rect[], pred: (t: (typeof local.tiles)[number]) => boolean) {
+    return local.tiles.find((t) => {
+      if (t.x + fw > local.width || t.y + fh > local.height || !pred(t)) return false;
+      const rect = { x: t.x, y: t.y, w: fw, h: fh };
+      if (avoid.some((r) => overlapsRect(rect, r))) return false;
+      for (let dy = 0; dy < fh; dy++) for (let dx = 0; dx < fw; dx++) {
+        if (local.tiles[(t.y + dy) * local.width + (t.x + dx)].water !== 'NONE') return false;
+      }
+      return true;
+    });
+  }
+
   function setup() {
     const w = generateWorld(POCKET_REGION, 'colony-seed');
     const idx = w.biomes.findIndex((b) => b !== 'OCEAN');
@@ -53,14 +69,17 @@ describe('Kolonie-Simulation', () => {
 
   it('platziert Gebäude, bucht Kosten ab, lehnt Wasser ab', () => {
     const { local, colony } = setup();
-    const land = local.tiles.find((t) => t.water === 'NONE')!;
+    const land = findAnchor(local, 4, 4, [], () => true)!;
+    expect(land).toBeTruthy();
     const res = placeBuilding(colony, local, 'POWER_PLANT', land.x, land.y);
     expect(res.ok).toBe(true);
     expect(colony.ore).toBe(120 - BUILDING_DEFS.POWER_PLANT.costOre);
     const again = placeBuilding(colony, local, 'STORAGE', land.x, land.y);
     expect(again.ok).toBe(false);
     if (!again.ok) expect(again.error).toBe('OCCUPIED');
-    const waterCell = local.tiles.find((t) => t.water !== 'NONE');
+    const powerRect = { x: land.x, y: land.y, w: 4, h: 4 };
+    const waterCell = local.tiles.find((t) => t.water !== 'NONE'
+      && !overlapsRect({ x: t.x, y: t.y, w: 1, h: 1 }, powerRect));
     if (waterCell) {
       const r = placeBuilding(colony, local, 'STORAGE', waterCell.x, waterCell.y);
       expect(r.ok).toBe(false);
@@ -70,12 +89,10 @@ describe('Kolonie-Simulation', () => {
 
   it('Mine braucht Erz, foerdert und Fabrik produziert bei Energieueberschuss', () => {
     const { local, colony } = setup();
-    const land = local.tiles.find((t) => t.water === 'NONE')!;
-    const rich = local.tiles.find((t) => t.water === 'NONE' && t.oreRichness >= 40
-      && !(t.x === land.x && t.y === land.y));
-    const poor = local.tiles.find((t) => t.water === 'NONE' && t.oreRichness < 40
-      && !(t.x === land.x && t.y === land.y)
-      && !(rich && t.x === rich.x && t.y === rich.y));
+    const land = findAnchor(local, 4, 4, [], () => true)!;
+    const landRect = { x: land.x, y: land.y, w: 4, h: 4 };
+    const rich = findAnchor(local, 2, 2, [landRect], (t) => t.oreRichness >= 40);
+    const poor = findAnchor(local, 2, 2, [landRect], (t) => t.oreRichness < 40);
     expect(placeBuilding(colony, local, 'POWER_PLANT', land.x, land.y).ok).toBe(true);
     if (poor) {
       const r = placeBuilding(colony, local, 'MINE', poor.x, poor.y);
@@ -86,7 +103,7 @@ describe('Kolonie-Simulation', () => {
     if (rich) {
       const r = placeBuilding(colony, local, 'MINE', rich.x, rich.y);
       expect(r.ok).toBe(true);
-      const fac = local.tiles.find((t) => t.water === 'NONE' && t.x !== land.x && t.x !== rich.x);
+      const fac = findAnchor(local, 4, 4, [landRect, { x: rich.x, y: rich.y, w: 2, h: 2 }], () => true);
       if (fac) expect(placeBuilding(colony, local, 'FACTORY', fac.x, fac.y).ok).toBe(true);
       const beforeOre = colony.ore;
       const beforeGoods = colony.goods;
@@ -100,7 +117,8 @@ describe('Kolonie-Simulation', () => {
 
   it('ohne Energieueberschuss steht die Fabrik still', () => {
     const { local, colony } = setup();
-    const land = local.tiles.find((t) => t.water === 'NONE')!;
+    const land = findAnchor(local, 4, 4, [], () => true)!;
+    expect(land).toBeTruthy();
     expect(placeBuilding(colony, local, 'FACTORY', land.x, land.y).ok).toBe(true);
     const goodsBefore = colony.goods;
     const report = tickColony(colony, local);

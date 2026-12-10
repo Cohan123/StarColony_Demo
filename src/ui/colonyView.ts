@@ -1,6 +1,9 @@
 import { BIOME_COLORS } from '../worldgen/biomes';
 import type { LocalMap, LocalTile } from '../local/localMap';
-import type { ColonyState } from '../colony/simulation';
+import {
+  BUILDING_DEFS, canPlaceBuilding, footprintCells,
+  type BuildingType, type ColonyState, type PlacedBuilding,
+} from '../colony/simulation';
 import { drawTerrainTiles, stackForBiome, WATER_STACK } from './tileset';
 import { decorForCell, hash01, hillshade, type DecorKind } from './landscape';
 import { GridCamera } from './camera';
@@ -9,12 +12,8 @@ import {
 } from './zlevels';
 import { oreTierFor, ORE_TIER_COLORS, type OreTier } from './resources';
 
-const BUILDING_GLYPH: Record<string, string> = {
-  MINE: '⛏', FACTORY: '⚙', POWER_PLANT: '⚡', STORAGE: '▣', HABITAT: '⌂',
-};
-const BUILDING_BG: Record<string, string> = {
-  MINE: '#6d4c2f', FACTORY: '#546e7a', POWER_PLANT: '#b8860b', STORAGE: '#455a64', HABITAT: '#2e7d32',
-};
+// Gebäude haben echte Grundflächen (Mine 2×2, Fabrik/Kraftwerk/Lager 4×4,
+// Wohnhaus 1×1) und je eigenes Tile-Motiv — Zeichnung unten bei drawBuildingArt.
 
 export interface ColonyViewState {
   hoverCell: { x: number; y: number } | null;
@@ -150,25 +149,34 @@ export class ColonyView {
       drawFogCell(ctx, t, px, py, this.cell, local.parentTileIndex);
     }
 
+    // Geisterbild der Bau-Grundfläche unter dem Cursor (grün = platzierbar).
+    if (colony && state.hoverCell && state.selectedTool !== 'DEMOLISH') {
+      const type = state.selectedTool as BuildingType;
+      const def = BUILDING_DEFS[type];
+      if (def) {
+        const hx = state.hoverCell.x, hy = state.hoverCell.y;
+        const cells = footprintCells(type, hx, hy);
+        const inBounds = hx >= 0 && hy >= 0 && hx + def.footprintW <= w && hy + def.footprintH <= h;
+        const levelOk = inBounds && cells.every((c) => tops[c.y * w + c.x] === level);
+        const valid = inBounds && levelOk && canPlaceBuilding(colony, local, type, hx, hy);
+        const gx = this.offX + hx * this.cell, gy = this.offY + hy * this.cell;
+        const gw2 = def.footprintW * this.cell, gh2 = def.footprintH * this.cell;
+        ctx.fillStyle = valid ? 'rgba(124,252,154,0.16)' : 'rgba(255,90,90,0.16)';
+        ctx.fillRect(gx, gy, gw2, gh2);
+        ctx.strokeStyle = valid ? 'rgba(124,252,154,0.9)' : 'rgba(255,90,90,0.9)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(gx + 1, gy + 1, gw2 - 2, gh2 - 2);
+        ctx.lineWidth = 1;
+      }
+    }
+
     if (colony) {
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
       for (const b of colony.buildings) {
-        // Gebäude stehen auf der Oberflächen-Ebene ihrer Zelle.
+        // Gebäude stehen auf der Oberflächen-Ebene ihrer Ankerzelle.
         if (level !== tops[b.y * w + b.x]) continue;
         const px = this.offX + b.x * this.cell, py = this.offY + b.y * this.cell;
-        // Bodenschatten, damit Gebäude in der Landschaft stehen statt zu kleben.
-        ctx.fillStyle = 'rgba(0,0,0,0.3)';
-        ctx.beginPath();
-        ctx.ellipse(px + this.cell / 2, py + this.cell * 0.88, this.cell * 0.42, this.cell * 0.14, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = BUILDING_BG[b.type] ?? '#333';
-        ctx.fillRect(px + 1, py + 1, this.cell - 2, this.cell - 2);
-        ctx.fillStyle = '#fff';
-        ctx.font = `${Math.max(9, this.cell * 0.62)}px sans-serif`;
-        ctx.fillText(BUILDING_GLYPH[b.type] ?? '?', px + this.cell / 2, py + this.cell / 2 + 1);
+        drawBuildingArt(ctx, b, px, py, this.cell);
       }
-      ctx.textBaseline = 'alphabetic';
     }
 
     if (state.hoverCell) {
@@ -252,6 +260,156 @@ function drawFogCell(
   ctx.beginPath();
   ctx.ellipse(px + s * (0.68 - h1 * 0.25), py + s * (0.62 + h2 * 0.22), s * 0.3, s * 0.14, 0, 0, Math.PI * 2);
   ctx.fill();
+}
+
+// --- Gebäude-Tilesets: je Typ ein unverwechselbares Motiv über der Grundfläche ---
+// Alle Koordinaten relativ zur Fußabdruck-Rechtecks (x,y,w,h in Canvas-Pixeln),
+// dadurch bei jedem Zoom scharf. Anker = oben-links.
+
+function frect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+}
+
+function fpoly(ctx: CanvasRenderingContext2D, pts: Array<readonly [number, number]>, color: string): void {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function hazardStrip(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+  const n = 8;
+  for (let i = 0; i < n; i++) frect(ctx, x + (w / n) * i, y, w / n, h, i % 2 ? '#263238' : '#f9a825');
+}
+
+function drawBuildingArt(ctx: CanvasRenderingContext2D, b: PlacedBuilding, px: number, py: number, cell: number): void {
+  const def = BUILDING_DEFS[b.type];
+  const w = def.footprintW * cell, h = def.footprintH * cell;
+  // Bodenschatten unter der Grundfläche.
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(px + w / 2, py + h * 0.93, w * 0.48, h * 0.08, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const X = (f: number): number => px + f * w;
+  const Y = (f: number): number => py + f * h;
+  switch (b.type) {
+    case 'FACTORY': {
+      // Sägezahn-Dach (4 Zähne) mit Oberlichtern, dahinter Schornstein mit Rauch.
+      for (let i = 0; i < 4; i++) {
+        const zx = X(i * 0.25);
+        fpoly(ctx, [[zx, Y(0.54)], [zx + w * 0.25, Y(0.54)], [zx + w * 0.25, Y(0.16)]], '#607d8b');
+        frect(ctx, zx + w * 0.15, Y(0.3), w * 0.07, h * 0.14, '#b3e5fc');
+      }
+      frect(ctx, X(0.8), Y(0.04), w * 0.1, h * 0.5, '#455a64');
+      frect(ctx, X(0.79), Y(0.02), w * 0.12, h * 0.06, '#263238');
+      blob(ctx, X(0.76), Y(0.06), w * 0.045, 'rgba(220,228,235,0.85)');
+      blob(ctx, X(0.71), Y(0.02), w * 0.055, 'rgba(210,220,230,0.7)');
+      // Hallenwand + Fensterband + Rolltore
+      frect(ctx, X(0.04), Y(0.54), w * 0.92, h * 0.4, '#546e7a');
+      frect(ctx, X(0.04), Y(0.86), w * 0.92, h * 0.08, '#37474f');
+      for (const fx of [0.1, 0.3, 0.5, 0.7]) frect(ctx, X(fx), Y(0.58), w * 0.07, h * 0.06, '#ffd54f');
+      for (const fx of [0.08, 0.38, 0.68]) {
+        frect(ctx, X(fx), Y(0.68), w * 0.22, h * 0.24, '#263238');
+        frect(ctx, X(fx), Y(0.74), w * 0.22, h * 0.02, '#78909c');
+        frect(ctx, X(fx), Y(0.82), w * 0.22, h * 0.02, '#78909c');
+      }
+      hazardStrip(ctx, X(0.04), Y(0.94), w * 0.92, h * 0.05);
+      break;
+    }
+    case 'POWER_PLANT': {
+      // Kühlturm (Trapez mit dunkler Mündung) + Dampfwolken, Reaktor-Kuppel, Blitzmast.
+      fpoly(ctx, [[X(0.1), Y(0.78)], [X(0.18), Y(0.34)], [X(0.42), Y(0.34)], [X(0.5), Y(0.78)]], '#90a4ae');
+      frect(ctx, X(0.17), Y(0.52), w * 0.26, h * 0.025, '#78909c');
+      frect(ctx, X(0.14), Y(0.64), w * 0.32, h * 0.025, '#78909c');
+      ctx.fillStyle = '#546e7a';
+      ctx.beginPath(); ctx.ellipse(X(0.3), Y(0.34), w * 0.13, h * 0.05, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#263238';
+      ctx.beginPath(); ctx.ellipse(X(0.3), Y(0.34), w * 0.09, h * 0.032, 0, 0, Math.PI * 2); ctx.fill();
+      blob(ctx, X(0.26), Y(0.22), w * 0.055, 'rgba(235,242,248,0.9)');
+      blob(ctx, X(0.33), Y(0.16), w * 0.07, 'rgba(225,235,244,0.75)');
+      blob(ctx, X(0.4), Y(0.1), w * 0.06, 'rgba(215,228,240,0.6)');
+      // Kuppel
+      ctx.fillStyle = '#00897b';
+      ctx.beginPath(); ctx.arc(X(0.68), Y(0.74), w * 0.17, Math.PI, 0); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.beginPath(); ctx.ellipse(X(0.62), Y(0.63), w * 0.05, h * 0.03, -0.5, 0, Math.PI * 2); ctx.fill();
+      // Blitzmast + Blitz
+      ctx.strokeStyle = '#37474f';
+      ctx.lineWidth = Math.max(1, w * 0.015);
+      ctx.beginPath(); ctx.moveTo(X(0.9), Y(0.78)); ctx.lineTo(X(0.9), Y(0.16)); ctx.stroke();
+      fpoly(ctx, [[X(0.905), Y(0.1)], [X(0.845), Y(0.3)], [X(0.895), Y(0.3)], [X(0.83), Y(0.48)], [X(0.95), Y(0.27)], [X(0.9), Y(0.27)]], '#ffeb3b');
+      // Plattform + Warnstreifen + Leuchtfenster
+      frect(ctx, X(0.04), Y(0.78), w * 0.92, h * 0.16, '#455a64');
+      hazardStrip(ctx, X(0.04), Y(0.94), w * 0.92, h * 0.05);
+      for (const fx of [0.14, 0.3, 0.62, 0.78]) frect(ctx, X(fx), Y(0.82), w * 0.06, h * 0.05, '#ffb74d');
+      break;
+    }
+    case 'STORAGE': {
+      // Wellblech-Halle mit Trapez-Dach, Schiebetür mit X-Strebe, Container davor.
+      frect(ctx, X(0.08), Y(0.34), w * 0.84, h * 0.48, '#8d6e63');
+      for (let i = 0; i < 5; i++) frect(ctx, X(0.08), Y(0.42 + i * 0.09), w * 0.84, h * 0.015, '#6d4c41');
+      fpoly(ctx, [[X(0.04), Y(0.36)], [X(0.16), Y(0.2)], [X(0.84), Y(0.2)], [X(0.96), Y(0.36)]], '#5d4037');
+      frect(ctx, X(0.12), Y(0.4), w * 0.2, h * 0.05, '#ffffff');
+      frect(ctx, X(0.4), Y(0.52), w * 0.2, h * 0.3, '#4e342e');
+      ctx.strokeStyle = '#8d6e63';
+      ctx.lineWidth = Math.max(1, w * 0.012);
+      ctx.beginPath();
+      ctx.moveTo(X(0.4), Y(0.52)); ctx.lineTo(X(0.6), Y(0.82));
+      ctx.moveTo(X(0.6), Y(0.52)); ctx.lineTo(X(0.4), Y(0.82));
+      ctx.stroke();
+      // Container (orange/blau) mit Rippen + Kistenstapel
+      frect(ctx, X(0.06), Y(0.82), w * 0.3, h * 0.12, '#ef6c00');
+      frect(ctx, X(0.64), Y(0.82), w * 0.3, h * 0.12, '#1565c0');
+      for (const fx of [0.12, 0.2, 0.28]) frect(ctx, X(fx), Y(0.82), w * 0.015, h * 0.12, '#bf360c');
+      for (const fx of [0.7, 0.78, 0.86]) frect(ctx, X(fx), Y(0.82), w * 0.015, h * 0.12, '#0d47a1');
+      frect(ctx, X(0.8), Y(0.68), w * 0.12, h * 0.12, '#a1887f');
+      frect(ctx, X(0.83), Y(0.57), w * 0.09, h * 0.09, '#bcaaa4');
+      break;
+    }
+    case 'HABITAT': {
+      // Wohnhaus: Schornstein, Satteldach, Tür + Fenster, Weg.
+      frect(ctx, X(0.66), Y(0.18), w * 0.12, h * 0.22, '#8d8d8d');
+      frect(ctx, X(0.2), Y(0.48), w * 0.6, h * 0.4, '#f3e5c3');
+      fpoly(ctx, [[X(0.08), Y(0.52)], [X(0.5), Y(0.16)], [X(0.92), Y(0.52)]], '#b03a2e');
+      frect(ctx, X(0.44), Y(0.64), w * 0.16, h * 0.24, '#6d4c2f');
+      blob(ctx, X(0.56), Y(0.77), Math.max(1, w * 0.025), '#ffd54f');
+      frect(ctx, X(0.26), Y(0.58), w * 0.15, h * 0.15, '#ffd54f');
+      frect(ctx, X(0.32), Y(0.58), w * 0.02, h * 0.15, '#6d4c2f');
+      frect(ctx, X(0.26), Y(0.64), w * 0.15, h * 0.02, '#6d4c2f');
+      frect(ctx, X(0.44), Y(0.9), w * 0.16, h * 0.1, '#c9b18c');
+      break;
+    }
+    case 'MINE': {
+      // Stollen-Grube (abgestufte Terrassen), Holz-Strebwerk, Lorenwagen auf Schienen.
+      frect(ctx, X(0.06), Y(0.18), w * 0.88, h * 0.64, '#4a3226');
+      frect(ctx, X(0.14), Y(0.28), w * 0.72, h * 0.48, '#38251b');
+      frect(ctx, X(0.22), Y(0.38), w * 0.56, h * 0.32, '#241611');
+      frect(ctx, X(0.1), Y(0.04), w * 0.05, h * 0.3, '#6d4c2f');
+      frect(ctx, X(0.3), Y(0.04), w * 0.05, h * 0.3, '#6d4c2f');
+      frect(ctx, X(0.06), Y(0.04), w * 0.34, h * 0.07, '#5d4037');
+      // Schienen vom Wagen zur Vorderkante
+      ctx.strokeStyle = '#90a4ae';
+      ctx.lineWidth = Math.max(1, w * 0.015);
+      ctx.beginPath();
+      ctx.moveTo(X(0.47), Y(0.84)); ctx.lineTo(X(0.36), Y(0.99));
+      ctx.moveTo(X(0.58), Y(0.84)); ctx.lineTo(X(0.66), Y(0.99));
+      ctx.stroke();
+      // Wagen mit Erzbrocken + Rädern
+      fpoly(ctx, [[X(0.42), Y(0.64)], [X(0.66), Y(0.64)], [X(0.62), Y(0.8)], [X(0.46), Y(0.8)]], '#795548');
+      blob(ctx, X(0.47), Y(0.62), w * 0.035, '#f59e0b');
+      blob(ctx, X(0.54), Y(0.6), w * 0.04, '#fbbf24');
+      blob(ctx, X(0.61), Y(0.63), w * 0.032, '#f59e0b');
+      blob(ctx, X(0.48), Y(0.84), w * 0.04, '#263238');
+      blob(ctx, X(0.6), Y(0.84), w * 0.04, '#263238');
+      // Erzglitzer in der Grube
+      frect(ctx, X(0.28), Y(0.42), w * 0.05, h * 0.05, '#f59e0b');
+      frect(ctx, X(0.63), Y(0.54), w * 0.045, h * 0.045, '#fbbf24');
+      break;
+    }
+  }
 }
 
 // --- Ressourcen-Marker (Erz-Stufen, siehe resources.ts) ---

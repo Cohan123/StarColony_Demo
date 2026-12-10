@@ -17,15 +17,18 @@ export interface BuildingDef {
   energyProduce: number;
   storageBonus: number;
   housing: number;
+  /** Grundfläche in Zellen (Breite × Höhe), Anker = Klickzelle oben-links. */
+  footprintW: number;
+  footprintH: number;
   description: string;
 }
 
 export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
-  MINE: { type: 'MINE', labelDe: 'Mine', costOre: 10, costGoods: 5, energyUse: 2, energyProduce: 0, storageBonus: 0, housing: 0, description: 'Fördert Erz. Benötigt Feld mit Erzreichtum ≥ 40. Ertrag ∝ Reichtum.' },
-  FACTORY: { type: 'FACTORY', labelDe: 'Fabrik', costOre: 25, costGoods: 10, energyUse: 4, energyProduce: 0, storageBonus: 0, housing: 0, description: 'Verarbeitet 3 Erz → 2 Güter pro Tag (nur bei Energieüberschuss).' },
-  POWER_PLANT: { type: 'POWER_PLANT', labelDe: 'Kraftwerk', costOre: 15, costGoods: 15, energyUse: 0, energyProduce: 12, storageBonus: 0, housing: 0, description: 'Erzeugt 12 Energie pro Tag.' },
-  STORAGE: { type: 'STORAGE', labelDe: 'Lager', costOre: 8, costGoods: 2, energyUse: 0, energyProduce: 0, storageBonus: 200, housing: 0, description: '+200 Lagerkapazität für Erz und Güter.' },
-  HABITAT: { type: 'HABITAT', labelDe: 'Wohngebäude', costOre: 12, costGoods: 8, energyUse: 1, energyProduce: 0, storageBonus: 0, housing: 10, description: 'Bietet 10 Kolonisten Wohnraum.' },
+  MINE: { type: 'MINE', labelDe: 'Mine', costOre: 10, costGoods: 5, energyUse: 2, energyProduce: 0, storageBonus: 0, housing: 0, footprintW: 2, footprintH: 2, description: 'Fördert Erz (2×2). Benötigt Ankerfeld mit Erzreichtum ≥ 40. Ertrag ∝ Reichtum des Ankerfelds.' },
+  FACTORY: { type: 'FACTORY', labelDe: 'Fabrik', costOre: 25, costGoods: 10, energyUse: 4, energyProduce: 0, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Verarbeitet 3 Erz → 2 Güter pro Tag (nur bei Energieüberschuss). Grundfläche 4×4.' },
+  POWER_PLANT: { type: 'POWER_PLANT', labelDe: 'Kraftwerk', costOre: 15, costGoods: 15, energyUse: 0, energyProduce: 12, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Erzeugt 12 Energie pro Tag. Grundfläche 4×4.' },
+  STORAGE: { type: 'STORAGE', labelDe: 'Lager', costOre: 8, costGoods: 2, energyUse: 0, energyProduce: 0, storageBonus: 200, housing: 0, footprintW: 4, footprintH: 4, description: '+200 Lagerkapazität für Erz und Güter. Grundfläche 4×4.' },
+  HABITAT: { type: 'HABITAT', labelDe: 'Wohnhaus', costOre: 12, costGoods: 8, energyUse: 1, energyProduce: 0, storageBonus: 0, housing: 10, footprintW: 1, footprintH: 1, description: 'Bietet 10 Kolonisten Wohnraum.' },
 };
 
 export interface PlacedBuilding {
@@ -73,17 +76,56 @@ export type PlacementResult =
   | { ok: true; building: PlacedBuilding }
   | { ok: false; error: PlacementError };
 
+/** Zellen der Grundfläche eines Gebäudetyps an Anker (x,y) (oben-links). */
+export function footprintCells(type: BuildingType, x: number, y: number): Array<{ x: number; y: number }> {
+  const def = BUILDING_DEFS[type];
+  const cells: Array<{ x: number; y: number }> = [];
+  for (let dy = 0; dy < def.footprintH; dy++) {
+    for (let dx = 0; dx < def.footprintW; dx++) cells.push({ x: x + dx, y: y + dy });
+  }
+  return cells;
+}
+
+/** Gebäude, dessen Grundfläche die Zelle (x,y) enthält (Abriss per Klick irgendwo auf der Fläche). */
+export function buildingAtCell(s: ColonyState, x: number, y: number): PlacedBuilding | undefined {
+  return s.buildings.find((b) => footprintCells(b.type, b.x, b.y).some((c) => c.x === x && c.y === y));
+}
+
+/**
+ * Platzierungsprüfung ohne Mutation (für Vorschau in der UI):
+ * Grundfläche komplett im Kartenbereich, alle Zellen Land + unbelegt,
+ * Mine-Anker mit Erz ≥ 40, Kosten gedeckt. Reihenfolge der Fehler wie
+ * bisher: Bounds → Occupied → Water → Mine → Kosten.
+ */
+export function validatePlacement(
+  s: ColonyState, local: LocalMap, type: BuildingType, x: number, y: number,
+): PlacementError | null {
+  const def = BUILDING_DEFS[type];
+  if (x < 0 || y < 0 || x + def.footprintW > local.width || y + def.footprintH > local.height) {
+    return 'OUT_OF_BOUNDS';
+  }
+  const cells = footprintCells(type, x, y);
+  if (cells.some((c) => buildingAtCell(s, c.x, c.y))) return 'OCCUPIED';
+  if (cells.some((c) => local.tiles[c.y * local.width + c.x].water !== 'NONE')) return 'WATER';
+  const anchor = local.tiles[y * local.width + x];
+  if (type === 'MINE' && anchor.oreRichness < 40) return 'MINE_NEEDS_ORE';
+  if (s.ore < def.costOre) return 'INSUFFICIENT_ORE';
+  if (s.goods < def.costGoods) return 'INSUFFICIENT_GOODS';
+  return null;
+}
+
+export function canPlaceBuilding(
+  s: ColonyState, local: LocalMap, type: BuildingType, x: number, y: number,
+): boolean {
+  return validatePlacement(s, local, type, x, y) === null;
+}
+
 export function placeBuilding(
   s: ColonyState, local: LocalMap, type: BuildingType, x: number, y: number,
 ): PlacementResult {
   const def = BUILDING_DEFS[type];
-  if (x < 0 || y < 0 || x >= local.width || y >= local.height) return { ok: false, error: 'OUT_OF_BOUNDS' };
-  if (s.buildings.some((b) => b.x === x && b.y === y)) return { ok: false, error: 'OCCUPIED' };
-  const tile = local.tiles[y * local.width + x];
-  if (tile.water !== 'NONE') return { ok: false, error: 'WATER' };
-  if (type === 'MINE' && tile.oreRichness < 40) return { ok: false, error: 'MINE_NEEDS_ORE' };
-  if (s.ore < def.costOre) return { ok: false, error: 'INSUFFICIENT_ORE' };
-  if (s.goods < def.costGoods) return { ok: false, error: 'INSUFFICIENT_GOODS' };
+  const error = validatePlacement(s, local, type, x, y);
+  if (error) return { ok: false, error };
   s.ore -= def.costOre;
   s.goods -= def.costGoods;
   const building: PlacedBuilding = { id: s.nextBuildingId++, type, x, y };
