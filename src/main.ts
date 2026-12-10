@@ -169,14 +169,15 @@ class App {
     const { x, y } = this.canvasPos(ev);
     if (this.view === 'colony' && !ev.ctrlKey) {
       // Mausrad = Ebene durchscrollen wie in DF (Strg+Mausrad = Zoom).
-      // Akkumulator: Trackpads feuern viele kleine Events — erst ab ~50
-      // Delta-Einheiten eine Ebene weiterschalten, Reset nach Pausen.
+      // Akkumulator: ein Wheel-Notch (~100 Delta) = eine Ebene; Trackpads
+      // feuern viele kleine Events, die sich hier zu Ebenen summieren.
+      // Reset nach Pausen, damit Reste nicht in die nächste Geste wandern.
       const now = Date.now();
       if (now - this.wheelAccTime > 250) this.wheelAcc = 0;
       this.wheelAccTime = now;
       this.wheelAcc += ev.deltaY;
-      while (this.wheelAcc <= -50) { this.changeLevel(1); this.wheelAcc += 50; }
-      while (this.wheelAcc >= 50) { this.changeLevel(-1); this.wheelAcc -= 50; }
+      while (this.wheelAcc <= -100) { this.changeLevel(1); this.wheelAcc += 100; }
+      while (this.wheelAcc >= 100) { this.changeLevel(-1); this.wheelAcc -= 100; }
     } else {
       // Strg+Mausrad (Kolonie) bzw. Mausrad (Weltkarte): Zoom.
       cam.zoomAt(x, y, ev.deltaY < 0 ? 1.25 : 0.8);

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { LocalMap, LocalTile } from '../src/local/localMap';
 import {
   MIN_LEVEL, MAX_LEVEL, clampLevel, surfaceLevelForElevation,
-  topLevelForTile, undergroundKind, defaultLevel, levelLabel,
+  topLevelForTile, undergroundKind, defaultLevel, levelLabel, cellVisibility,
 } from '../src/ui/zlevels';
 
 function tile(p: Partial<LocalTile>): LocalTile {
@@ -73,5 +73,20 @@ describe('Z-Level-Bänder (DF-Elevation → Ebene, Begrenzung −3…+5)', () =>
     expect(levelLabel(0)).toBe('Ebene 0');
     expect(levelLabel(3)).toBe('Ebene +3');
     expect(levelLabel(-2)).toBe('Ebene -2');
+  });
+
+  it('Sichtbarkeit an der Klippe: eine Ebene tiefer = Nebel, zwei+ = Himmel', () => {
+    // Oberfläche auf Ebene +2, Ansicht variiert:
+    expect(cellVisibility(2, 2)).toBe('surface');
+    expect(cellVisibility(2, 3)).toBe('fog');       // genau eine Ebene tiefer (Klippe)
+    expect(cellVisibility(2, 4)).toBe('sky');
+    expect(cellVisibility(2, 5)).toBe('sky');
+    expect(cellVisibility(2, 1)).toBe('underground');
+    expect(cellVisibility(2, -3)).toBe('underground');
+    // Ozean-Oberfläche (0) von Ebene +1 aus: eine Ebene tiefer -> Nebel
+    expect(cellVisibility(0, 1)).toBe('fog');
+    expect(cellVisibility(0, 2)).toBe('sky');
+    // Gipfel (+5) ist von +5 aus Oberfläche, nie Nebel darüber möglich
+    expect(cellVisibility(5, 5)).toBe('surface');
   });
 });

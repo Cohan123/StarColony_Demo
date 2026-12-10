@@ -5,7 +5,7 @@ import { drawTerrainTiles, stackForBiome, WATER_STACK } from './tileset';
 import { decorForCell, hash01, hillshade, type DecorKind } from './landscape';
 import { GridCamera } from './camera';
 import {
-  clampLevel, defaultLevel, levelLabel, topLevelForTile, undergroundKind,
+  clampLevel, defaultLevel, levelLabel, topLevelForTile, undergroundKind, cellVisibility,
 } from './zlevels';
 import { oreTierFor, ORE_TIER_COLORS, type OreTier } from './resources';
 
@@ -63,7 +63,10 @@ export class ColonyView {
     }
     const level = this.level;
     const tops = local.tiles.map((t) => topLevelForTile(t));
-    const onSurface = (i: number): boolean => level === tops[i];
+    const vis = tops.map((top) => cellVisibility(top, level));
+    const onSurface = (i: number): boolean => vis[i] === 'surface';
+    // Oberfläche sichtbar (scharf) oder eine Ebene tiefer (neblig, Klippe).
+    const showSurface = (i: number): boolean => vis[i] === 'surface' || vis[i] === 'fog';
 
     // 1) Basis je Zelle nach Lage zur Ansicht-Ebene:
     //    Oberfläche = Landschafts-Farbfläche, darunter = Gestein
@@ -72,9 +75,11 @@ export class ColonyView {
     for (let i = 0; i < local.tiles.length; i++) {
       const t = local.tiles[i];
       const px = this.offX + t.x * this.cell, py = this.offY + t.y * this.cell;
-      if (level > tops[i]) {
+      if (vis[i] === 'sky') {
         ctx.fillStyle = '#0b101c';
-      } else if (level === tops[i]) {
+      } else if (showSurface(i)) {
+        // surface + fog (eine Ebene tiefer): Geländerfarbe darunter,
+        // der Nebel wird nach den Layern als Schicht darübergelegt.
         ctx.fillStyle = t.water === 'OCEAN' || t.water === 'LAKE' ? '#1d4e89'
           : t.water === 'RIVER' ? '#2f7fc4'
           : BIOME_COLORS[t.biome];
@@ -82,11 +87,11 @@ export class ColonyView {
         ctx.fillStyle = undergroundColor(t, level, local.parentTileIndex);
       }
       ctx.fillRect(px, py, this.cell, this.cell);
-      if (level < tops[i] && this.cell >= 4) drawUndergroundDetails(ctx, t, px, py, this.cell, local.parentTileIndex);
+      if (vis[i] === 'underground' && this.cell >= 4) drawUndergroundDetails(ctx, t, px, py, this.cell, local.parentTileIndex);
     }
     drawTerrainTiles(ctx, {
       width: w, height: h, cell: this.cell, offX: this.offX, offY: this.offY,
-      stacks: local.tiles.map((t, i) => (!onSurface(i) ? []
+      stacks: local.tiles.map((t, i) => (!showSurface(i) ? []
         : t.water !== 'NONE' ? WATER_STACK : stackForBiome(t.biome))),
     });
 
@@ -94,7 +99,7 @@ export class ColonyView {
     // lokalen Karte (die Felder stammen vom Landeplatz/`expandLandingTile`).
     for (let i = 0; i < local.tiles.length; i++) {
       const t = local.tiles[i];
-      if (t.water !== 'NONE' || !onSurface(i)) continue;
+      if (t.water !== 'NONE' || !showSurface(i)) continue;
       const shade = hillshade(local, t.x, t.y);
       if (Math.abs(shade) < 0.08) continue;
       ctx.fillStyle = shade > 0
@@ -111,7 +116,7 @@ export class ColonyView {
         x >= 0 && y >= 0 && x < w && y < h && local.tiles[y * w + x].water !== 'NONE';
       for (let i = 0; i < local.tiles.length; i++) {
         const t = local.tiles[i];
-        if (t.water !== 'NONE' || !onSurface(i)) continue;
+        if (t.water !== 'NONE' || !showSurface(i)) continue;
         const nearWater = isWater(t.x - 1, t.y) || isWater(t.x + 1, t.y)
           || isWater(t.x, t.y - 1) || isWater(t.x, t.y + 1)
           || isWater(t.x - 1, t.y - 1) || isWater(t.x + 1, t.y - 1)
@@ -127,12 +132,22 @@ export class ColonyView {
     // Unterirdisch zeigen die Gesteins-Details dieselben Stufen.
     for (let i = 0; i < local.tiles.length; i++) {
       const t = local.tiles[i];
-      if (!onSurface(i) || t.water !== 'NONE') continue;
+      if (!showSurface(i) || t.water !== 'NONE') continue;
       const tier = oreTierFor(t.oreRichness);
       if (tier === 'none') continue;
       const px = this.offX + t.x * this.cell, py = this.offY + t.y * this.cell;
       if (this.cell >= 5) drawOreMarker(ctx, tier, px, py, this.cell);
       if (state.showResourceOverlay) drawResourceBeacon(ctx, tier, px, py, this.cell);
+    }
+
+    // Nebel über Zellen, deren Oberfläche eine Ebene tiefer liegt (Klippe):
+    // Das Gelände darunter bleibt zeichnerisch sichtbar, wird aber von einer
+    // halbtransparenten Nebelschicht gedämpft statt schwarz zu verschwinden.
+    for (let i = 0; i < local.tiles.length; i++) {
+      if (vis[i] !== 'fog') continue;
+      const t = local.tiles[i];
+      const px = this.offX + t.x * this.cell, py = this.offY + t.y * this.cell;
+      drawFogCell(ctx, t, px, py, this.cell, local.parentTileIndex);
     }
 
     if (colony) {
@@ -219,6 +234,24 @@ function drawUndergroundDetails(
     ctx.fillRect(px + s * (0.15 + hx * 0.2), py + s * 0.65, Math.max(1, s * 0.14), Math.max(1, s * 0.09));
     ctx.fillRect(px + s * (0.55 + hx * 0.25), py + s * 0.3, Math.max(1, s * 0.12), Math.max(1, s * 0.08));
   }
+}
+
+/** Nebeldecke einer Zelle eine Ebene unter der Ansicht: Milchschicht + weiche Flecken. */
+function drawFogCell(
+  ctx: CanvasRenderingContext2D, t: LocalTile, px: number, py: number, s: number, seed: number,
+): void {
+  const h1 = hash01(seed, t.x, t.y, 21);
+  const h2 = hash01(seed, t.x, t.y, 22);
+  const a = 0.42 + h1 * 0.18;
+  ctx.fillStyle = `rgba(169,189,207,${a.toFixed(3)})`;
+  ctx.fillRect(px, py, s, s);
+  ctx.fillStyle = `rgba(216,231,244,${(a * 0.55).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.ellipse(px + s * (0.3 + h2 * 0.3), py + s * (0.32 + h1 * 0.3), s * 0.36, s * 0.17, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(px + s * (0.68 - h1 * 0.25), py + s * (0.62 + h2 * 0.22), s * 0.3, s * 0.14, 0, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 // --- Ressourcen-Marker (Erz-Stufen, siehe resources.ts) ---

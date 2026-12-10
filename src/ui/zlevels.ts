@@ -65,6 +65,24 @@ export function defaultLevel(local: LocalMap): number {
   return topLevelForTile(local.tiles[cy * local.width + cx]);
 }
 
+export type CellVisibility = 'surface' | 'fog' | 'sky' | 'underground';
+
+/**
+ * Wie eine Zelle auf der Ansicht-Ebene `level` dargestellt wird:
+ * - surface:    `level === top` — die Landschaft selbst.
+ * - fog:        `level === top + 1` — die Oberfläche liegt eine Ebene
+ *               tiefer (Klippenkante): Gelände ist sichtbar, aber neblig.
+ * - sky:        `level >= top + 2` — zwei oder mehr Ebenen über der
+ *               Oberfläche: Himmel/Leerraum (dunkel).
+ * - underground:`level < top` — Gestein unter der Oberfläche.
+ */
+export function cellVisibility(top: number, level: number): CellVisibility {
+  if (level === top) return 'surface';
+  if (level === top + 1) return 'fog';
+  if (level > top) return 'sky';
+  return 'underground';
+}
+
 /** Anzeige-Label, z. B. „Ebene +2“ / „Ebene −1“. */
 export function levelLabel(z: number): string {
   return `Ebene ${z > 0 ? '+' : ''}${z}`;

@@ -81,6 +81,10 @@ Aquifer-Sichtbarkeit), darüber Himmel. Bauen/Abriss geht nur auf der
 Oberflächen-Ebene der Zelle (mit Hinweismeldung sonst). Start-Ebene =
 Oberfläche der Mittelzelle; Buttons Ebene ↑/↓ im Panel, Tasten
 Bild↑/Bild↓ oder `,`/`.`.
+Liegt eine Oberfläche eine Ebene unter der
+Ansicht (Klippenkante), wird sie **neblig** statt schwarz gezeigt
+(gedämpftes Gelände unter Nebelschicht); zwei oder mehr Ebenen
+darunter bleibt Himmel. Mausrad: 1 Notch = 1 Ebene.
 
 Erzvorkommen sind auf der Koloniekarte farblich gestaffelt hervorgehoben
 (Rhombus-Marker: Bernstein = mäßig 40–59/gut 60–79 abbaubar, leuchtendes
