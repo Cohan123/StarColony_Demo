@@ -17,6 +17,7 @@ import { WorldView } from './ui/worldView';
 import { ColonyView } from './ui/colonyView';
 import { loadTilesets } from './ui/tileset';
 import { decorForCell, hash01, landscapeProfile, type DecorKind } from './ui/landscape';
+import { levelLabel, topLevelForTile } from './ui/zlevels';
 
 type ViewName = 'system' | 'world' | 'colony';
 type Tool = BuildingType | 'DEMOLISH';
@@ -127,6 +128,15 @@ class App {
     this.draw();
   }
 
+  private bindLevelButtons(): void {
+    document.getElementById('btn-level-up')?.addEventListener('click', () => {
+      this.changeLevel(1); this.draw(); this.updateHoverInfo();
+    });
+    document.getElementById('btn-level-down')?.addEventListener('click', () => {
+      this.changeLevel(-1); this.draw(); this.updateHoverInfo();
+    });
+  }
+
   private bindZoomButtons(): void {
     const inBtn = document.getElementById('btn-zoom-in');
     const outBtn = document.getElementById('btn-zoom-out');
@@ -136,13 +146,40 @@ class App {
     resetBtn?.addEventListener('click', () => this.resetZoom());
   }
 
+  private wheelAcc = 0;
+  private wheelAccTime = 0;
+
+  private syncLevelReadout(): void {
+    const el = document.getElementById('level-readout');
+    if (el) el.textContent = levelLabel(this.colonyView.getLevel());
+  }
+
+  private changeLevel(delta: number): void {
+    if (this.view !== 'colony') return;
+    this.colonyView.setLevel(this.colonyView.getLevel() + delta);
+    this.syncLevelReadout();
+  }
+
   private onWheel(ev: WheelEvent): void {
     const cam = this.activeCamera();
     if (!cam) return;
     ev.preventDefault();
     const { x, y } = this.canvasPos(ev);
-    cam.zoomAt(x, y, ev.deltaY < 0 ? 1.25 : 0.8);
-    // Hover unter dem Cursor neu bestimmen (Zoom ändert die Abbildung).
+    if (this.view === 'colony' && !ev.ctrlKey) {
+      // Mausrad = Ebene durchscrollen wie in DF (Strg+Mausrad = Zoom).
+      // Akkumulator: Trackpads feuern viele kleine Events — erst ab ~50
+      // Delta-Einheiten eine Ebene weiterschalten, Reset nach Pausen.
+      const now = Date.now();
+      if (now - this.wheelAccTime > 250) this.wheelAcc = 0;
+      this.wheelAccTime = now;
+      this.wheelAcc += ev.deltaY;
+      while (this.wheelAcc <= -50) { this.changeLevel(1); this.wheelAcc += 50; }
+      while (this.wheelAcc >= 50) { this.changeLevel(-1); this.wheelAcc -= 50; }
+    } else {
+      // Strg+Mausrad (Kolonie) bzw. Mausrad (Weltkarte): Zoom.
+      cam.zoomAt(x, y, ev.deltaY < 0 ? 1.25 : 0.8);
+    }
+    // Hover unter dem Cursor neu bestimmen (Zoom/Ebene ändert die Abbildung).
     if (this.view === 'world' && this.world) this.hoverTile = this.worldView.tileAt(x, y, this.world);
     else if (this.view === 'colony' && this.state.local) this.hoverCell = this.colonyView.cellAt(x, y, this.state.local);
     this.draw();
@@ -171,6 +208,11 @@ class App {
     if (ev.key === '+' || ev.key === '=') this.zoomAtCenter(1.3);
     else if (ev.key === '-') this.zoomAtCenter(1 / 1.3);
     else if (ev.key === '0') this.resetZoom();
+    else if (this.view === 'colony' && (ev.key === 'PageUp' || ev.key === ',')) {
+      this.changeLevel(1); this.draw(); this.updateHoverInfo();
+    } else if (this.view === 'colony' && (ev.key === 'PageDown' || ev.key === '.')) {
+      this.changeLevel(-1); this.draw(); this.updateHoverInfo();
+    }
   }
 
   private onMouseMove(ev: MouseEvent): void {
@@ -217,6 +259,14 @@ class App {
     } else if (this.view === 'colony' && this.state.local && this.state.colony) {
       const cell = this.colonyView.cellAt(x, y, this.state.local);
       if (!cell) return;
+      // Bauen/Abriss nur auf der Oberflächen-Ebene der Zelle.
+      const tile = this.state.local.tiles[cell.y * this.state.local.width + cell.x];
+      const top = topLevelForTile(tile);
+      if (this.colonyView.getLevel() !== top) {
+        this.colonyMsg = `Falsche Ebene: Zelle liegt auf ${levelLabel(top)}, Ansicht auf ${levelLabel(this.colonyView.getLevel())}. Mit dem Mausrad die Ebene wechseln.`;
+        this.refresh();
+        return;
+      }
       if (this.tool === 'DEMOLISH') {
         const b = this.state.colony.buildings.find((bb) => bb.x === cell.x && bb.y === cell.y);
         if (b) {
@@ -511,7 +561,7 @@ class App {
       <p>Wie das Embark-System: Fahre über die Karte, um Klima, Gelände und Ressourcen eines Tiles zu prüfen, klicke zur Auswahl. Grün = Eignung.</p>
       <label><input id="chk-suit" type="checkbox" ${this.showSuitability ? 'checked' : ''} /> Eignungs-Overlay</label>
       <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
-      <p>Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
+      <p>Mausrad oder Strg+Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
       <h3>Gewähltes Tile</h3>
       <div id="tile-info">${this.selectedTile !== null ? this.tileInfoHtml(this.selectedTile) : '<p>Noch kein Tile gewählt.</p>'}</div>
       <div class="row"><button id="btn-land" class="primary" ${canLand ? '' : 'disabled'}>Hier landen und Kolonie gründen</button></div>
@@ -564,6 +614,7 @@ class App {
           <span class="k">Zelle</span><span class="v">(${t.x}, ${t.y})</span>
           <span class="k">Biom</span><span class="v">${BIOME_LABELS_DE[t.biome]}</span>
           <span class="k">Landschaft</span><span class="v">${decorLabel}</span>
+          <span class="k">Oberflächen-Ebene</span><span class="v">${levelLabel(topLevelForTile(t))} (Ansicht: ${levelLabel(this.colonyView.getLevel())})</span>
           <span class="k">Elevation</span><span class="v">${t.elevation}</span>
           <span class="k">Gestein</span><span class="v">${t.rockName}${t.flux ? ' (Flux)' : ''}</span>
           <span class="k">Erzreichtum</span><span class="v">${t.oreRichness} / 100</span>
@@ -607,8 +658,10 @@ class App {
         ${lp.volcanic ? '<span class="k">Geprägt</span><span class="v">vulkanisch (Basalt, Kristalle)</span>' : ''}
       </div>
       <p>Baum-, Fels- und Kristall-Deko folgt den Feldern dieses Landeplatzes (Regen/Temperatur/Höhe/Erz je Zelle).</p>
+      <div class="row"><button id="btn-level-down">Ebene ↓</button><span id="level-readout">${levelLabel(this.colonyView.getLevel())}</span><button id="btn-level-up">Ebene ↑</button></div>
+      <p>Ebenen wie in DF: Mausrad blättert (−3…+5), darunter Gestein mit Erz/Aquifer, darüber Himmel. Bauen nur auf der Oberflächen-Ebene der Zelle.</p>
       <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
-      <p>Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
+      <p>Strg+Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
       <h3>Zelle</h3>
       <div id="cell-info"><p>Zeige auf eine Zelle der Karte.</p></div>
       <h3>Bauen</h3>
@@ -633,6 +686,7 @@ class App {
     el<HTMLButtonElement>('btn-tick').addEventListener('click', () => this.doTick());
     el<HTMLButtonElement>('btn-auto').addEventListener('click', () => this.toggleAutoplay());
     this.bindZoomButtons();
+    this.bindLevelButtons();
   }
 }
 

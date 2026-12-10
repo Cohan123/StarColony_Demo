@@ -1,9 +1,12 @@
 import { BIOME_COLORS } from '../worldgen/biomes';
-import type { LocalMap } from '../local/localMap';
+import type { LocalMap, LocalTile } from '../local/localMap';
 import type { ColonyState } from '../colony/simulation';
 import { drawTerrainTiles, stackForBiome, WATER_STACK } from './tileset';
 import { decorForCell, hash01, hillshade, type DecorKind } from './landscape';
 import { GridCamera } from './camera';
+import {
+  clampLevel, defaultLevel, levelLabel, topLevelForTile, undergroundKind,
+} from './zlevels';
 
 const BUILDING_GLYPH: Record<string, string> = {
   MINE: '⛏', FACTORY: '⚙', POWER_PLANT: '⚡', STORAGE: '▣', HABITAT: '⌂',
@@ -17,17 +20,30 @@ export interface ColonyViewState {
   selectedTool: string; // BuildingType oder 'DEMOLISH'
 }
 
-/** Lokale Strategiekarte mit frei platzierbaren Gebäuden. Zoombar (Kamera). */
+/**
+ * Lokale Strategiekarte mit frei platzierbaren Gebäuden. Zoombar (Kamera)
+ * und mit Höhen-Ebenen wie in DF: Mausrad blättert die Ebene (−3…+5),
+ * Strg+Mausrad zoomt. Auf der Oberflächen-Ebene einer Zelle zeigt die
+ * Karte die Landschaft, darunter Gestein (Boden/Stein/Tiefe + Erz/Aquifer),
+ * darüber Himmel. Gebäude stehen nur auf der Oberflächen-Ebene.
+ */
 export class ColonyView {
   private cell = 8;
   private offX = 0;
   private offY = 0;
   private readonly camera = new GridCamera(10);
+  private level = 0;
+  private lastLocal: LocalMap | null = null;
 
   zoomAt(px: number, py: number, factor: number): void { this.camera.zoomAt(px, py, factor); }
   panBy(dx: number, dy: number): void { this.camera.panBy(dx, dy); }
   resetCamera(): void { this.camera.reset(); }
   getZoom(): number { return this.camera.getZoom(); }
+
+  getLevel(): number { return this.level; }
+  setLevel(z: number): void { this.level = clampLevel(z); }
+  levelUp(): void { this.setLevel(this.level + 1); }
+  levelDown(): void { this.setLevel(this.level - 1); }
 
   draw(ctx: CanvasRenderingContext2D, local: LocalMap, colony: ColonyState | null, state: ColonyViewState): void {
     const W = ctx.canvas.width, H = ctx.canvas.height;
@@ -38,25 +54,44 @@ export class ColonyView {
     this.cell = view.cell;
     this.offX = view.offX;
     this.offY = view.offY;
+    if (local !== this.lastLocal) {
+      this.lastLocal = local;
+      this.level = defaultLevel(local);
+    }
+    const level = this.level;
+    const tops = local.tiles.map((t) => topLevelForTile(t));
+    const onSurface = (i: number): boolean => level === tops[i];
 
-    // 1) Farbflächen als Unterlage, 2) CrunchyTile-Blob-Layer darüber
-    // (Wasserzellen nur Ozean-Layer), 3) Erz-Punkte und Gebäude.
-    for (const t of local.tiles) {
+    // 1) Basis je Zelle nach Lage zur Ansicht-Ebene:
+    //    Oberfläche = Landschafts-Farbfläche, darunter = Gestein
+    //    (Boden/Stein/Tiefe, Erz/Aquifer sichtbar), darüber = Himmel.
+    // 2) CrunchyTile-Blob-Layer nur auf Oberflächen-Zellen darüber.
+    for (let i = 0; i < local.tiles.length; i++) {
+      const t = local.tiles[i];
       const px = this.offX + t.x * this.cell, py = this.offY + t.y * this.cell;
-      ctx.fillStyle = t.water === 'OCEAN' || t.water === 'LAKE' ? '#1d4e89'
-        : t.water === 'RIVER' ? '#2f7fc4'
-        : BIOME_COLORS[t.biome];
+      if (level > tops[i]) {
+        ctx.fillStyle = '#0b101c';
+      } else if (level === tops[i]) {
+        ctx.fillStyle = t.water === 'OCEAN' || t.water === 'LAKE' ? '#1d4e89'
+          : t.water === 'RIVER' ? '#2f7fc4'
+          : BIOME_COLORS[t.biome];
+      } else {
+        ctx.fillStyle = undergroundColor(t, level, local.parentTileIndex);
+      }
       ctx.fillRect(px, py, this.cell, this.cell);
+      if (level < tops[i] && this.cell >= 4) drawUndergroundDetails(ctx, t, px, py, this.cell, local.parentTileIndex);
     }
     drawTerrainTiles(ctx, {
       width: w, height: h, cell: this.cell, offX: this.offX, offY: this.offY,
-      stacks: local.tiles.map((t) => (t.water !== 'NONE' ? WATER_STACK : stackForBiome(t.biome))),
+      stacks: local.tiles.map((t, i) => (!onSurface(i) ? []
+        : t.water !== 'NONE' ? WATER_STACK : stackForBiome(t.biome))),
     });
 
     // 2b) Höhenrelief: NW-Licht-Schattierung aus dem Elevationsgradienten der
     // lokalen Karte (die Felder stammen vom Landeplatz/`expandLandingTile`).
-    for (const t of local.tiles) {
-      if (t.water !== 'NONE') continue;
+    for (let i = 0; i < local.tiles.length; i++) {
+      const t = local.tiles[i];
+      if (t.water !== 'NONE' || !onSurface(i)) continue;
       const shade = hillshade(local, t.x, t.y);
       if (Math.abs(shade) < 0.08) continue;
       ctx.fillStyle = shade > 0
@@ -71,8 +106,9 @@ export class ColonyView {
     if (this.cell >= 6) {
       const isWater = (x: number, y: number): boolean =>
         x >= 0 && y >= 0 && x < w && y < h && local.tiles[y * w + x].water !== 'NONE';
-      for (const t of local.tiles) {
-        if (t.water !== 'NONE') continue;
+      for (let i = 0; i < local.tiles.length; i++) {
+        const t = local.tiles[i];
+        if (t.water !== 'NONE' || !onSurface(i)) continue;
         const nearWater = isWater(t.x - 1, t.y) || isWater(t.x + 1, t.y)
           || isWater(t.x, t.y - 1) || isWater(t.x, t.y + 1)
           || isWater(t.x - 1, t.y - 1) || isWater(t.x + 1, t.y - 1)
@@ -83,10 +119,12 @@ export class ColonyView {
         drawDecor(ctx, kind, px, py, this.cell, hash01(local.parentTileIndex, t.x, t.y, 1), t.volcanism >= 55, t.rainfall);
       }
     }
-    for (const t of local.tiles) {
+    for (let i = 0; i < local.tiles.length; i++) {
+      const t = local.tiles[i];
       const px = this.offX + t.x * this.cell, py = this.offY + t.y * this.cell;
-      // Erzreichtum als dunkler Punkt (Intensität ∝ Reichtum).
-      if (t.oreRichness >= 40 && t.water === 'NONE' && this.cell >= 6) {
+      // Erzreichtum als dunkler Punkt (Intensität ∝ Reichtum) — nur Oberfläche;
+      // unterirdisch zeigen ihn die Gesteins-Details.
+      if (onSurface(i) && t.oreRichness >= 40 && t.water === 'NONE' && this.cell >= 6) {
         ctx.fillStyle = `rgba(30,20,8,${0.35 + (t.oreRichness / 100) * 0.55})`;
         const r = Math.max(1, this.cell * 0.16);
         ctx.beginPath();
@@ -99,6 +137,8 @@ export class ColonyView {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (const b of colony.buildings) {
+        // Gebäude stehen auf der Oberflächen-Ebene ihrer Zelle.
+        if (level !== tops[b.y * w + b.x]) continue;
         const px = this.offX + b.x * this.cell, py = this.offY + b.y * this.cell;
         // Bodenschatten, damit Gebäude in der Landschaft stehen statt zu kleben.
         ctx.fillStyle = 'rgba(0,0,0,0.3)';
@@ -126,7 +166,7 @@ export class ColonyView {
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'left';
     const zoomTxt = this.camera.getZoom() > 1.01 ? ` · Zoom ×${this.camera.getZoom().toFixed(1)}` : '';
-    ctx.fillText(`Lokale Karte ${w}×${h} — Eltern-Tile (${local.parentTileX}, ${local.parentTileY})${zoomTxt}`, 12, 16);
+    ctx.fillText(`Lokale Karte ${w}×${h} — Eltern-Tile (${local.parentTileX}, ${local.parentTileY}) · ${levelLabel(level)}${zoomTxt}`, 12, 16);
   }
 
   cellAt(px: number, py: number, local: LocalMap): { x: number; y: number } | null {
@@ -134,6 +174,45 @@ export class ColonyView {
     const y = Math.floor((py - this.offY) / this.cell);
     if (x < 0 || y < 0 || x >= local.width || y >= local.height) return null;
     return { x, y };
+  }
+}
+
+// --- Untergrund zeichnen (unterhalb der Oberflächen-Ebene einer Zelle) ---
+
+const UNDERGROUND_PALETTES: Record<'soil' | 'stone' | 'deep', readonly string[]> = {
+  soil: ['#7a5a38', '#6e5233', '#85633d'],
+  stone: ['#6e737a', '#666c73', '#787e85'],
+  deep: ['#44484f', '#3d4148', '#4c5058'],
+};
+
+/** Gesteinsfarbe nach Tiefe (Boden/Stein/Tiefengestein) + deterministischer Variation. */
+function undergroundColor(t: LocalTile, level: number, seed: number): string {
+  const kind = undergroundKind(t, level);
+  const palette = UNDERGROUND_PALETTES[kind];
+  const idx = Math.min(palette.length - 1, Math.floor(hash01(seed, t.x, t.y, 7) * palette.length));
+  return palette[idx];
+}
+
+/** Erz (Bernstein/Kristall) und Aquifer-Wasser als Tupfer im Gestein. */
+function drawUndergroundDetails(
+  ctx: CanvasRenderingContext2D, t: LocalTile, px: number, py: number, s: number, seed: number,
+): void {
+  const hx = hash01(seed, t.x, t.y, 11);
+  if (t.oreRichness >= 75) {
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(px + s * (0.25 + hx * 0.4), py + s * 0.3, Math.max(1.5, s * 0.16), Math.max(1.5, s * 0.3));
+    ctx.fillStyle = '#67e8f9';
+    ctx.fillRect(px + s * (0.4 + hx * 0.3), py + s * 0.5, Math.max(1, s * 0.1), Math.max(1, s * 0.2));
+  } else if (t.oreRichness >= 40) {
+    ctx.fillStyle = 'rgba(217,119,6,0.85)';
+    ctx.beginPath();
+    ctx.arc(px + s * (0.3 + hx * 0.4), py + s * 0.5, Math.max(1, s * 0.1), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (t.aquifer) {
+    ctx.fillStyle = 'rgba(96,180,255,0.75)';
+    ctx.fillRect(px + s * (0.15 + hx * 0.2), py + s * 0.65, Math.max(1, s * 0.14), Math.max(1, s * 0.09));
+    ctx.fillRect(px + s * (0.55 + hx * 0.25), py + s * 0.3, Math.max(1, s * 0.12), Math.max(1, s * 0.08));
   }
 }
 

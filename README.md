@@ -34,10 +34,11 @@ src/save/      savegame.ts — vollständiger Spielstand (JSON)
 src/ui/        systemView.ts, worldView.ts, colonyView.ts (Canvas),
                tileset.ts (CrunchyTile-Blob-Autotiling über Layer-Stapel),
                landscape.ts (Landschafts-Deko + Profil aus den Landeplatz-Feldern),
-               camera.ts (Zoom/Schwenk für Welt- und Kolonieansicht)
+               camera.ts (Zoom/Schwenk für Welt- und Kolonieansicht),
+               zlevels.ts (Höhen-Ebenen −3…+5 der Koloniekarte)
 src/main.ts    App-Steuerung, Panels, Speichern/Laden
 tests/         rng, params, biomes, worldgen, system, local/colony/save, tileset,
-               landscape, camera, local-water
+               landscape, camera, local-water, zlevels
 public/tilesets/  Oberflächen-Sheets (CC0) + manifest.json
 tools/         generate-tilesets.mjs — Sheets aus CrunchyTile-Presets erzeugen
 ```
@@ -64,9 +65,21 @@ Durchfluss von/zu Fluss-Nachbartiles), Seen als Teich um die Tile-Mitte
 (relatives See-Level + Radius) bzw. Ufer-Ellipse bei See-Nachbarn, Ozean
 über Höhen-Schwelle plus Uferstreifen bei Ozean-Nachbarn (`localMap.ts`).
 
-Welt- und Kolonieansicht sind zoom- und schwenkbar: Mausrad (cursorstabil),
-Ziehen, Buttons im Panel, `+`/`-`/`0`, Doppelklick = zurücksetzen. Gezoomte
-Weltkarten (Zellen ≥ 8 px) nutzen dann auch die Tileset-Texturen.
+Welt- und Kolonieansicht sind zoom- und schwenkbar: Strg+Mausrad
+(cursorstabil), Ziehen, Buttons im Panel, `+`/`-`/`0`, Doppelklick =
+zurücksetzen. Gezoomte Weltkarten (Zellen ≥ 8 px) nutzen dann auch die
+Tileset-Texturen.
+
+Die Koloniekarte hat zusätzlich Höhen-Ebenen wie in Dwarf Fortress
+(`src/ui/zlevels.ts`): **Mausrad blättert die Ebene** (−3 bis +5, per
+Vorgabe begrenzt), Strg+Mausrad zoomt. Jede Zelle hat eine
+Oberflächen-Ebene aus ihrer DF-Elevation (Bänder 0–99/100–299/300–400,
+Gebirge bis +5; Ozean-Oberfläche = 0): Auf ihr zeigt die Karte die
+Landschaft, darunter Gestein (Boden/Stein/Tiefe mit Erz- und
+Aquifer-Sichtbarkeit), darüber Himmel. Bauen/Abriss geht nur auf der
+Oberflächen-Ebene der Zelle (mit Hinweismeldung sonst). Start-Ebene =
+Oberfläche der Mittelzelle; Buttons Ebene ↑/↓ im Panel, Tasten
+Bild↑/Bild↓ oder `,`/`.`.
 
 Die Kolonieansicht ist zusätzlich eine Landschaft: Höhenrelief (Hillshade)
 und Deko (Nadel-/Laubbäume, Sträucher, Felsen, Erzkristalle, Kakteen,
