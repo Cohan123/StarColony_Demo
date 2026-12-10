@@ -18,6 +18,7 @@ import { ColonyView } from './ui/colonyView';
 import { loadTilesets } from './ui/tileset';
 import { decorForCell, hash01, landscapeProfile, type DecorKind } from './ui/landscape';
 import { levelLabel, topLevelForTile } from './ui/zlevels';
+import { oreTierFor, ORE_TIER_LABELS_DE } from './ui/resources';
 
 type ViewName = 'system' | 'world' | 'colony';
 type Tool = BuildingType | 'DEMOLISH';
@@ -49,6 +50,7 @@ class App {
   private selectedTile: number | null = null;
   private hoverTile: number | null = null;
   private showSuitability = false;
+  private showResourceOverlay = false;
   private tool: Tool = 'POWER_PLANT';
   private hoverCell: { x: number; y: number } | null = null;
   private autoplay = false;
@@ -433,7 +435,7 @@ class App {
       }
     } else if (this.view === 'colony' && this.state.local) {
       this.colonyView.draw(this.ctx, this.state.local, this.state.colony, {
-        hoverCell: this.hoverCell, selectedTool: this.tool,
+        hoverCell: this.hoverCell, selectedTool: this.tool, showResourceOverlay: this.showResourceOverlay,
       });
     }
   }
@@ -617,7 +619,8 @@ class App {
           <span class="k">Oberflächen-Ebene</span><span class="v">${levelLabel(topLevelForTile(t))} (Ansicht: ${levelLabel(this.colonyView.getLevel())})</span>
           <span class="k">Elevation</span><span class="v">${t.elevation}</span>
           <span class="k">Gestein</span><span class="v">${t.rockName}${t.flux ? ' (Flux)' : ''}</span>
-          <span class="k">Erzreichtum</span><span class="v">${t.oreRichness} / 100</span>
+          <span class="k">Erzreichtum</span><span class="v">${t.oreRichness} / 100${oreTierFor(t.oreRichness) !== 'none' ? ` (${ORE_TIER_LABELS_DE[oreTierFor(t.oreRichness) as 'low' | 'mid' | 'high']})` : ' (unter Abbau-Schwelle 40)'}</span>
+          <span class="k">Besonderheit</span><span class="v">${[t.flux && 'Flux', t.aquifer && 'Aquifer'].filter(Boolean).join(', ') || '—'}</span>
           <span class="k">Gewässer</span><span class="v">${t.water}</span>
           <span class="k">Gebäude</span><span class="v">${b ? BUILDING_DEFS[b.type].labelDe : '—'}</span>
         </div>`;
@@ -662,6 +665,13 @@ class App {
       <p>Ebenen wie in DF: Mausrad blättert (−3…+5), darunter Gestein mit Erz/Aquifer, darüber Himmel. Bauen nur auf der Oberflächen-Ebene der Zelle.</p>
       <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
       <p>Strg+Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
+      <h3>Ressourcen</h3>
+      <div class="kv">
+        <span class="k"><span style="color:#d97706">◆</span> Erz mäßig</span><span class="v">40–59 (abbaubar)</span>
+        <span class="k"><span style="color:#f59e0b">◆</span> Erz gut</span><span class="v">60–79</span>
+        <span class="k"><span style="color:#22d3ee">◆</span> Erz reich</span><span class="v">80+</span>
+      </div>
+      <label><input id="chk-resources" type="checkbox" ${this.showResourceOverlay ? 'checked' : ''} /> Ressourcen-Overlay (Baken um Erz ≥ 40)</label>
       <h3>Zelle</h3>
       <div id="cell-info"><p>Zeige auf eine Zelle der Karte.</p></div>
       <h3>Bauen</h3>
@@ -687,6 +697,10 @@ class App {
     el<HTMLButtonElement>('btn-auto').addEventListener('click', () => this.toggleAutoplay());
     this.bindZoomButtons();
     this.bindLevelButtons();
+    el<HTMLInputElement>('chk-resources').addEventListener('change', (ev) => {
+      this.showResourceOverlay = (ev.target as HTMLInputElement).checked;
+      this.draw();
+    });
   }
 }
 

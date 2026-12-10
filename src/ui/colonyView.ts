@@ -7,6 +7,7 @@ import { GridCamera } from './camera';
 import {
   clampLevel, defaultLevel, levelLabel, topLevelForTile, undergroundKind,
 } from './zlevels';
+import { oreTierFor, ORE_TIER_COLORS, type OreTier } from './resources';
 
 const BUILDING_GLYPH: Record<string, string> = {
   MINE: '⛏', FACTORY: '⚙', POWER_PLANT: '⚡', STORAGE: '▣', HABITAT: '⌂',
@@ -18,6 +19,8 @@ const BUILDING_BG: Record<string, string> = {
 export interface ColonyViewState {
   hoverCell: { x: number; y: number } | null;
   selectedTool: string; // BuildingType oder 'DEMOLISH'
+  /** Ressourcen-Overlay: helle Baken-Ringe um alle abbaubaren Erzzellen. */
+  showResourceOverlay: boolean;
 }
 
 /**
@@ -119,18 +122,17 @@ export class ColonyView {
         drawDecor(ctx, kind, px, py, this.cell, hash01(local.parentTileIndex, t.x, t.y, 1), t.volcanism >= 55, t.rainfall);
       }
     }
+    // Ressourcen-Hervorhebung auf der Oberfläche: gestaffelte Erz-Marker
+    // (Menge/Farbe nach Reichtum, `resources.ts`) + optionale Baken-Ringe.
+    // Unterirdisch zeigen die Gesteins-Details dieselben Stufen.
     for (let i = 0; i < local.tiles.length; i++) {
       const t = local.tiles[i];
+      if (!onSurface(i) || t.water !== 'NONE') continue;
+      const tier = oreTierFor(t.oreRichness);
+      if (tier === 'none') continue;
       const px = this.offX + t.x * this.cell, py = this.offY + t.y * this.cell;
-      // Erzreichtum als dunkler Punkt (Intensität ∝ Reichtum) — nur Oberfläche;
-      // unterirdisch zeigen ihn die Gesteins-Details.
-      if (onSurface(i) && t.oreRichness >= 40 && t.water === 'NONE' && this.cell >= 6) {
-        ctx.fillStyle = `rgba(30,20,8,${0.35 + (t.oreRichness / 100) * 0.55})`;
-        const r = Math.max(1, this.cell * 0.16);
-        ctx.beginPath();
-        ctx.arc(px + this.cell / 2, py + this.cell / 2, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      if (this.cell >= 5) drawOreMarker(ctx, tier, px, py, this.cell);
+      if (state.showResourceOverlay) drawResourceBeacon(ctx, tier, px, py, this.cell);
     }
 
     if (colony) {
@@ -198,22 +200,80 @@ function drawUndergroundDetails(
   ctx: CanvasRenderingContext2D, t: LocalTile, px: number, py: number, s: number, seed: number,
 ): void {
   const hx = hash01(seed, t.x, t.y, 11);
-  if (t.oreRichness >= 75) {
+  const tier = oreTierFor(t.oreRichness);
+  if (tier === 'high') {
     ctx.fillStyle = '#22d3ee';
     ctx.fillRect(px + s * (0.25 + hx * 0.4), py + s * 0.3, Math.max(1.5, s * 0.16), Math.max(1.5, s * 0.3));
     ctx.fillStyle = '#67e8f9';
     ctx.fillRect(px + s * (0.4 + hx * 0.3), py + s * 0.5, Math.max(1, s * 0.1), Math.max(1, s * 0.2));
-  } else if (t.oreRichness >= 40) {
-    ctx.fillStyle = 'rgba(217,119,6,0.85)';
+  } else if (tier !== 'none') {
+    ctx.fillStyle = ORE_TIER_COLORS[tier];
+    ctx.globalAlpha = tier === 'mid' ? 0.95 : 0.8;
     ctx.beginPath();
-    ctx.arc(px + s * (0.3 + hx * 0.4), py + s * 0.5, Math.max(1, s * 0.1), 0, Math.PI * 2);
+    ctx.arc(px + s * (0.3 + hx * 0.4), py + s * 0.5, Math.max(1, s * (tier === 'mid' ? 0.16 : 0.1)), 0, Math.PI * 2);
     ctx.fill();
+    ctx.globalAlpha = 1;
   }
   if (t.aquifer) {
     ctx.fillStyle = 'rgba(96,180,255,0.75)';
     ctx.fillRect(px + s * (0.15 + hx * 0.2), py + s * 0.65, Math.max(1, s * 0.14), Math.max(1, s * 0.09));
     ctx.fillRect(px + s * (0.55 + hx * 0.25), py + s * 0.3, Math.max(1, s * 0.12), Math.max(1, s * 0.08));
   }
+}
+
+// --- Ressourcen-Marker (Erz-Stufen, siehe resources.ts) ---
+
+function diamond(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r);
+  ctx.lineTo(cx + r, cy);
+  ctx.lineTo(cx, cy + r);
+  ctx.lineTo(cx - r, cy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+  ctx.lineWidth = Math.max(1, r * 0.22);
+  ctx.stroke();
+}
+
+/** Erz-Marker: dunkel umrandeter Rhombus, Größe/Farbe nach Stufe, Glow bei gut/reich. */
+function drawOreMarker(ctx: CanvasRenderingContext2D, tier: Exclude<OreTier, 'none'>, px: number, py: number, s: number): void {
+  const cx = px + s / 2, cy = py + s / 2;
+  const color = ORE_TIER_COLORS[tier];
+  if (tier !== 'low') {
+    ctx.save();
+    ctx.globalAlpha = tier === 'high' ? 0.32 : 0.22;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, s * (tier === 'high' ? 0.44 : 0.35), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  const r = s * (tier === 'high' ? 0.27 : tier === 'mid' ? 0.21 : 0.15);
+  diamond(ctx, cx, cy, r, color);
+  if (tier !== 'low') diamond(ctx, cx + s * 0.24, cy + s * 0.2, r * 0.45, color);
+  if (tier === 'high') {
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    diamond(ctx, cx, cy, r * 0.42, '#ffffff');
+    ctx.restore();
+  }
+}
+
+/** Baken-Ring des Ressourcen-Overlays: helle Umrandung der ganzen Zelle. */
+function drawResourceBeacon(ctx: CanvasRenderingContext2D, tier: Exclude<OreTier, 'none'>, px: number, py: number, s: number): void {
+  const inset = Math.max(1, s * 0.07);
+  ctx.strokeStyle = ORE_TIER_COLORS[tier];
+  ctx.globalAlpha = tier === 'low' ? 0.65 : 0.95;
+  ctx.lineWidth = Math.max(1.25, s * (tier === 'high' ? 0.14 : 0.1));
+  ctx.strokeRect(px + inset, py + inset, s - 2 * inset, s - 2 * inset);
+  if (tier === 'high') {
+    ctx.globalAlpha = 0.45;
+    const inset2 = inset + Math.max(1.5, s * 0.1);
+    ctx.strokeRect(px + inset2, py + inset2, s - 2 * inset2, s - 2 * inset2);
+  }
+  ctx.globalAlpha = 1;
 }
 
 // --- Landschafts-Deko zeichnen (alles in Zell-Koordinaten, px/py = Zellursprung) ---

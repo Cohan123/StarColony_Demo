@@ -35,10 +35,11 @@ src/ui/        systemView.ts, worldView.ts, colonyView.ts (Canvas),
                tileset.ts (CrunchyTile-Blob-Autotiling über Layer-Stapel),
                landscape.ts (Landschafts-Deko + Profil aus den Landeplatz-Feldern),
                camera.ts (Zoom/Schwenk für Welt- und Kolonieansicht),
-               zlevels.ts (Höhen-Ebenen −3…+5 der Koloniekarte)
+               zlevels.ts (Höhen-Ebenen −3…+5 der Koloniekarte),
+               resources.ts (Erz-Stufen für die Ressourcen-Hervorhebung)
 src/main.ts    App-Steuerung, Panels, Speichern/Laden
 tests/         rng, params, biomes, worldgen, system, local/colony/save, tileset,
-               landscape, camera, local-water, zlevels
+               landscape, camera, local-water, zlevels, resources
 public/tilesets/  Oberflächen-Sheets (CC0) + manifest.json
 tools/         generate-tilesets.mjs — Sheets aus CrunchyTile-Presets erzeugen
 ```
@@ -80,6 +81,13 @@ Aquifer-Sichtbarkeit), darüber Himmel. Bauen/Abriss geht nur auf der
 Oberflächen-Ebene der Zelle (mit Hinweismeldung sonst). Start-Ebene =
 Oberfläche der Mittelzelle; Buttons Ebene ↑/↓ im Panel, Tasten
 Bild↑/Bild↓ oder `,`/`.`.
+
+Erzvorkommen sind auf der Koloniekarte farblich gestaffelt hervorgehoben
+(Rhombus-Marker: Bernstein = mäßig 40–59/gut 60–79 abbaubar, leuchtendes
+Cyan mit weißem Kern = reich 80+; unterirdisch dieselben Stufenfarben).
+Das optionale **Ressourcen-Overlay** (Checkbox im Kolonie-Panel) rahmt
+alle abbaubaren Zellen zusätzlich als helle Baken. Legende + Erz-Stufe
+in der Zellinfo (`src/ui/resources.ts`).
 
 Die Kolonieansicht ist zusätzlich eine Landschaft: Höhenrelief (Hillshade)
 und Deko (Nadel-/Laubbäume, Sträucher, Felsen, Erzkristalle, Kakteen,
