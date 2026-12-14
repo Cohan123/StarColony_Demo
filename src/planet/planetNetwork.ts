@@ -15,7 +15,7 @@
  * `ColonyState.planetNetwork` für den Handels-Tick.
  */
 import type { ColonyState } from '../colony/simulation';
-import { roadList, storageCapacity } from '../colony/simulation';
+import { roadList, storageCapacity, routingOf, hasLogisticsHub } from '../colony/simulation';
 import type { LocalMap } from '../local/localMap';
 import { hashTick } from '../colony/simulation';
 
@@ -161,28 +161,33 @@ export function applyPlanetTrade(
   const perOre = new Map<number, number>();
   const perGoods = new Map<number, number>();
   const caps = colonies.map((c) => storageCapacity(c));
-  const sendsOre = colonies.map((c, i) =>
-    (c.planetNetwork?.connectedColonies ?? 0) >= 1 && c.ore >= 4
-      ? Math.min(4, Math.floor((c.ore - 4) / 2) + 1)
-      : 0);
-  const ordered = colonies.map((c, i) => i)
-    // Deterministische Reihenfolge: größter Überschuss zuerst versenden.
-    .sort((a, b) => colonies[b].ore - colonies[a].ore);
+  // Kapazität je Route: Basis 4 Erz / 3 Güter; Logistikzentrum verdoppelt.
+  const oreCapOf = (c: ColonyState): number => (hasLogisticsHub(c) ? 8 : 4);
+  const goodsCapOf = (c: ColonyState): number => (hasLogisticsHub(c) ? 6 : 3);
+  const sendsOre = colonies.map((c) => {
+    const r = routingOf(c);
+    return (c.planetNetwork?.connectedColonies ?? 0) >= 1 && r.exportOre && c.ore >= 4
+      ? Math.min(oreCapOf(c), Math.floor((c.ore - 4) / 2) + 1)
+      : 0;
+  });
   void tick;
-  for (const si of ordered) {
+  const inNet = (c: ColonyState): boolean => (c.planetNetwork?.connectedColonies ?? 0) >= 1;
+
+  // --- Erz: Überschuss (Export erlaubt) -> Mangel (Import erlaubt) ---
+  const oreOrder = colonies.map((c, i) => i).sort((a, b) => colonies[b].ore - colonies[a].ore);
+  for (const si of oreOrder) {
     if (!sendsOre[si]) continue;
     const sender = colonies[si];
     let remaining = sendsOre[si];
-    // Empfänger: Mangel zuerst (kleinster Erzbestand), Sender ausgeschlossen.
     const receivers = colonies
       .map((c, i) => i)
-      .filter((i) => i !== si && (colonies[i].planetNetwork?.connectedColonies ?? 0) >= 1)
+      .filter((i) => i !== si && inNet(colonies[i]) && routingOf(colonies[i]).importOre)
       .sort((a, b) => colonies[a].ore - colonies[b].ore);
     for (const ri of receivers) {
       if (remaining <= 0) break;
       const recv = colonies[ri];
       const room = Math.max(0, caps[ri] - recv.ore);
-      const amount = Math.min(remaining, room, 4);
+      const amount = Math.min(remaining, room, oreCapOf(recv));
       if (amount <= 0) continue;
       sender.ore -= amount;
       recv.ore += amount;
@@ -191,28 +196,32 @@ export function applyPlanetTrade(
       perOre.set(si, (perOre.get(si) ?? 0) - amount);
       perOre.set(ri, (perOre.get(ri) ?? 0) + amount);
     }
-    // Güter-Gegengeschäft: Sender schickt Güter an Empfänger mit Mangel.
-    if (sender.goods > 20) {
-      const gReceivers = colonies
-        .map((c, i) => i)
-        .filter((i) => i !== si && (colonies[i].planetNetwork?.connectedColonies ?? 0) >= 1)
-        .sort((a, b) => colonies[a].goods - colonies[b].goods);
-      let gRemaining = Math.min(3, sender.goods - 20);
-      for (const ri of gReceivers) {
-        if (gRemaining <= 0) break;
-        const recv = colonies[ri];
-        const room = Math.max(0, caps[ri] - recv.goods);
-        const amount = Math.min(gRemaining, room, 3);
-        if (amount <= 0) continue;
-        sender.goods -= amount;
-        recv.goods += amount;
-        gRemaining -= amount;
-        const last = flows[flows.length - 1];
-        if (last && last.fromColony === si && last.toColony === ri) last.goods += amount;
-        else flows.push({ fromColony: si, toColony: ri, ore: 0, goods: amount });
-        perGoods.set(si, (perGoods.get(si) ?? 0) - amount);
-        perGoods.set(ri, (perGoods.get(ri) ?? 0) + amount);
-      }
+  }
+
+  // --- Güter: Überschuss >20 (Export erlaubt) -> Mangel (Import erlaubt) ---
+  const goodsOrder = colonies.map((c, i) => i).sort((a, b) => colonies[b].goods - colonies[a].goods);
+  for (const si of goodsOrder) {
+    const sender = colonies[si];
+    if (!inNet(sender) || !routingOf(sender).exportGoods || sender.goods <= 20) continue;
+    let remaining = Math.min(goodsCapOf(sender), sender.goods - 20);
+    const receivers = colonies
+      .map((c, i) => i)
+      .filter((i) => i !== si && inNet(colonies[i]) && routingOf(colonies[i]).importGoods)
+      .sort((a, b) => colonies[a].goods - colonies[b].goods);
+    for (const ri of receivers) {
+      if (remaining <= 0) break;
+      const recv = colonies[ri];
+      const room = Math.max(0, caps[ri] - recv.goods);
+      const amount = Math.min(remaining, room, goodsCapOf(recv));
+      if (amount <= 0) continue;
+      sender.goods -= amount;
+      recv.goods += amount;
+      remaining -= amount;
+      const last = flows[flows.length - 1];
+      if (last && last.fromColony === si && last.toColony === ri) last.goods += amount;
+      else flows.push({ fromColony: si, toColony: ri, ore: 0, goods: amount });
+      perGoods.set(si, (perGoods.get(si) ?? 0) - amount);
+      perGoods.set(ri, (perGoods.get(ri) ?? 0) + amount);
     }
   }
   return { flows, perColonyOre: perOre, perColonyGoods: perGoods };

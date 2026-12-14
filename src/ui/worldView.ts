@@ -3,7 +3,8 @@ import type { GeneratedWorld } from '../worldgen/generator';
 import { landingSuitability } from '../local/localMap';
 import { drawTerrainTiles, stackForBiome, WATER_STACK } from './tileset';
 import { GridCamera } from './camera';
-import { planetRoutes, type PlanetColony } from '../planet/planetNetwork';
+import { planetRoutes, routeSeed, type PlanetColony } from '../planet/planetNetwork';
+import { shuttlePose } from './vehicles';
 
 export interface WorldViewState {
   selectedTile: number | null;
@@ -13,6 +14,8 @@ export interface WorldViewState {
   colonyTile: number | null;
   /** Alle Kolonien des Spielstands (Routen + Torstationen). */
   planetColonies?: PlanetColony[];
+  /** Zeit in Sekunden für Shuttle-Animation. */
+  timeSec: number;
 }
 
 /** Halbe Größe des Kolonie-Symbols in Canvas-Px: sichtbar auch bei 4px-Zellen, gedeckelt bei Zoom. */
@@ -182,6 +185,19 @@ export class WorldView {
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.lineWidth = 1;
+        // Shuttle auf der Route (heller Kern + Glow, Richtung = Fracht)
+        const pose = shuttlePose(route, state.timeSec, routeSeed(route.a, route.b));
+        const sx = this.offX + (pose.x + 0.5) * this.cell;
+        const sy = this.offY + (pose.y + 0.5) * this.cell;
+        const sr = Math.min(9, Math.max(3, this.cell * 0.55));
+        ctx.fillStyle = 'rgba(125,211,252,0.4)';
+        ctx.beginPath(); ctx.arc(sx, sy, sr * 1.7, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - sr); ctx.lineTo(sx + sr, sy); ctx.lineTo(sx, sy + sr); ctx.lineTo(sx - sr, sy);
+        ctx.closePath();
+        ctx.fillStyle = '#7dd3fc'; ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(sx, sy, Math.max(1, sr * 0.35), 0, Math.PI * 2); ctx.fill();
       }
       for (const c of state.planetColonies) {
         if (!c.gate) continue;

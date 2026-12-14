@@ -12,7 +12,7 @@ import {
   BUILDING_DEFS, placeBuilding, removeBuilding, tickColony,
   energyBalance, housingCapacity, buildingAtCell, footprintCells,
   placeRoad, removeRoad, roadAt, roadComponents, ROAD_COST_ORE,
-  dailyBalance, foodOf, type BuildingType,
+  dailyBalance, foodOf, routingOf, hasLogisticsHub, type BuildingType,
 } from './colony/simulation';
 import { SystemView } from './ui/systemView';
 import { WorldView } from './ui/worldView';
@@ -71,6 +71,16 @@ class App {
     this.refresh();
     // Oberflächen-Sheets laden; bis dahin zeichnen die Views Farbflächen.
     loadTilesets(() => this.draw());
+    // Animations-Schleife für Fahrzeuge/Shuttles (nur Welt-/Kolonieansicht, ~30 fps).
+    let lastFrame = 0;
+    const animLoop = (now: number): void => {
+      if ((this.view === 'colony' || this.view === 'world') && now - lastFrame > 33) {
+        lastFrame = now;
+        this.draw();
+      }
+      requestAnimationFrame(animLoop);
+    };
+    requestAnimationFrame(animLoop);
   }
 
   // ---------- Ereignisse ----------
@@ -583,11 +593,13 @@ class App {
           selectedTile: this.selectedTile, hoverTile: this.hoverTile, showSuitability: this.showSuitability,
           colonyTile: this.state.colony ? (this.state.landingTileIndex ?? null) : null,
           planetColonies: this.planetColonies(),
+          timeSec: performance.now() / 1000,
         });
       }
     } else if (this.view === 'colony' && this.state.local) {
       this.colonyView.draw(this.ctx, this.state.local, this.state.colony ?? null, {
         hoverCell: this.hoverCell, selectedTool: this.tool, showResourceOverlay: this.showResourceOverlay,
+        timeSec: performance.now() / 1000,
       });
     }
   }
@@ -832,7 +844,7 @@ class App {
       lp.hasRiver && 'Fluss', lp.hasLake && 'See', lp.hasOcean && 'Ozean',
     ].filter(Boolean).join(', ') || '—';
     const tools: Array<{ id: Tool; label: string; sub: string }> = [
-      ...(['MINE', 'FACTORY', 'POWER_PLANT', 'STORAGE', 'HABITAT', 'HYDROPONICS'] as BuildingType[]).map((t) => ({
+      ...(['MINE', 'FACTORY', 'POWER_PLANT', 'STORAGE', 'HABITAT', 'HYDROPONICS', 'LOGISTICS_HUB'] as BuildingType[]).map((t) => ({
         id: t as Tool,
         label: BUILDING_DEFS[t].labelDe,
         sub: `${BUILDING_DEFS[t].costOre} Erz · ${BUILDING_DEFS[t].costGoods} Güter · ${BUILDING_DEFS[t].footprintW}×${BUILDING_DEFS[t].footprintH}`,
@@ -869,6 +881,19 @@ class App {
       <div class="kv">
         <span class="k">Tor-Anschluss</span><span class="v">${(() => { const g = this.state.local && this.state.colony ? gateAnchors(this.state.local, this.state.colony) : null; return g ? `${g.count} Rand-Zelle(n) — Route aktiv` : 'kein Tor: Straße an den Kartenrand führen'; })()}</span>
       </div>
+      <h3>Logistik & Handel</h3>
+      ${(() => {
+        const hub = hasLogisticsHub(c);
+        const r = routingOf(c);
+        const chk = (id: string, label: string, on: boolean) =>
+          `<label><input id="route-${id}" type="checkbox" ${on ? 'checked' : ''} ${hub ? '' : 'disabled'} /> ${label}</label>`;
+        return `<p>${hub ? 'Logistikzentrum aktiv: Richtlinien gelten, Versandkapazität verdoppelt (8 Erz / 6 Güter je Route).' : 'Kein Logistikzentrum: Standard-Richtlinien (alles ein, Basis-Kapazität). Baue ein Logistikzentrum (4×4), um Export/Import je Ressource zu steuern.'}</p>
+        <div class="kv">
+          <span class="k">Export</span><span class="v">${chk('exportOre', 'Erz', r.exportOre)} ${chk('exportGoods', 'Güter', r.exportGoods)}</span>
+          <span class="k">Import</span><span class="v">${chk('importOre', 'Erz', r.importOre)} ${chk('importGoods', 'Güter', r.importGoods)}</span>
+        </div>
+        <p>Fahrzeuge & Shuttles bewegen Erz/Güter/Nahrung auf Straßen und Routen — nur zwischen verbundenen Gebäuden/Kolonien.</p>`;
+      })()}
       <div class="row"><button id="btn-level-down">Ebene ↓</button><span id="level-readout">${levelLabel(this.colonyView.getLevel())}</span><button id="btn-level-up">Ebene ↑</button></div>
       <p>Ebenen wie in DF: Mausrad blättert (−3…+5), darunter Gestein mit Erz/Aquifer, darüber Himmel. Bauen nur auf der Oberflächen-Ebene der Zelle.</p>
       <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
@@ -908,6 +933,14 @@ class App {
     el<HTMLButtonElement>('btn-auto').addEventListener('click', () => this.toggleAutoplay());
     this.bindZoomButtons();
     this.bindLevelButtons();
+    for (const id of ['exportOre', 'exportGoods', 'importOre', 'importGoods'] as const) {
+      const box = document.getElementById(`route-${id}`) as HTMLInputElement | null;
+      box?.addEventListener('change', () => {
+        const colony = activeColony(this.state)?.colony;
+        if (!colony) return;
+        routingOf(colony)[id] = box.checked;
+      });
+    }
     el<HTMLInputElement>('chk-resources').addEventListener('change', (ev) => {
       this.showResourceOverlay = (ev.target as HTMLInputElement).checked;
       this.draw();

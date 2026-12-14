@@ -12,6 +12,7 @@ import {
   clampLevel, defaultLevel, levelLabel, topLevelForTile, undergroundKind, cellVisibility,
 } from './zlevels';
 import { gateAnchors } from '../planet/planetNetwork';
+import { localTrips, vehiclePose, CARGO_COLORS, type VehicleTrip } from './vehicles';
 import { oreTierFor, ORE_TIER_COLORS, type OreTier } from './resources';
 
 // Gebäude haben echte Grundflächen (Mine 2×2, Fabrik/Kraftwerk/Lager 4×4,
@@ -22,6 +23,8 @@ export interface ColonyViewState {
   selectedTool: string; // BuildingType oder 'DEMOLISH'
   /** Ressourcen-Overlay: helle Baken-Ringe um alle abbaubaren Erzzellen. */
   showResourceOverlay: boolean;
+  /** Zeit in Sekunden für Fahrzeug-Animation. */
+  timeSec: number;
 }
 
 /**
@@ -219,10 +222,13 @@ export class ColonyView {
         const px = this.offX + b.x * this.cell, py = this.offY + b.y * this.cell;
         drawBuildingArt(ctx, b, px, py, this.cell);
       }
+      // Fahrzeuge auf den Straßen zwischen verbundenen Gebäuden.
+      this.drawVehicles(ctx, local, colony, state.timeSec);
+
       // Warn-Badge: Mine/Fabrik/Wohnhaus/Hydroponik ohne Verbindung arbeitet nicht.
       // NACH den Gebäuden zeichnen, sonst malt die Gebäude-Grafik es zu.
       for (const b of colony.buildings) {
-        if (b.type === 'POWER_PLANT' || b.type === 'STORAGE') continue;
+        if (b.type === 'POWER_PLANT' || b.type === 'STORAGE' || b.type === 'LOGISTICS_HUB') continue;
         if (level !== tops[b.y * w + b.x] || connectedSet.has(b.id)) continue;
         const def = BUILDING_DEFS[b.type];
         const bw = def.footprintW * this.cell;
@@ -246,6 +252,24 @@ export class ColonyView {
     ctx.textAlign = 'left';
     const zoomTxt = this.camera.getZoom() > 1.01 ? ` · Zoom ×${this.camera.getZoom().toFixed(1)}` : '';
     ctx.fillText(`Lokale Karte ${w}×${h} — Eltern-Tile (${local.parentTileX}, ${local.parentTileY}) · ${levelLabel(level)}${zoomTxt}`, 12, 16);
+  }
+
+  private tripsCache: { key: string; trips: VehicleTrip[] } | null = null;
+
+  private drawVehicles(
+    ctx: CanvasRenderingContext2D, local: LocalMap, colony: ColonyState, timeSec: number,
+  ): void {
+    if (this.cell < 3) return;
+    const key = `${colony.buildings.map((b) => `${b.id}:${b.type}@${b.x},${b.y}`).join('|')}#${(colony.roads ?? []).map((r) => `${r.x},${r.y}`).sort().join('|')}`;
+    if (!this.tripsCache || this.tripsCache.key !== key) {
+      this.tripsCache = { key, trips: localTrips(colony, local) };
+    }
+    for (const trip of this.tripsCache.trips) {
+      const pose = vehiclePose(trip, timeSec);
+      const x = this.offX + pose.x * this.cell;
+      const y = this.offY + pose.y * this.cell;
+      drawTruck(ctx, x, y, pose.dirX, pose.dirY, this.cell, CARGO_COLORS[trip.kind], pose.loaded);
+    }
   }
 
   cellAt(px: number, py: number, local: LocalMap): { x: number; y: number } | null {
@@ -296,6 +320,41 @@ function drawUndergroundDetails(
     ctx.fillRect(px + s * (0.15 + hx * 0.2), py + s * 0.65, Math.max(1, s * 0.14), Math.max(1, s * 0.09));
     ctx.fillRect(px + s * (0.55 + hx * 0.25), py + s * 0.3, Math.max(1, s * 0.12), Math.max(1, s * 0.08));
   }
+}
+
+/** Top-Down-Truck in Fahrtrichtung: Körper, Kabine, Frachtfarbe (beladen) / grau (leer). */
+function drawTruck(
+  ctx: CanvasRenderingContext2D, x: number, y: number, dx: number, dy: number,
+  cell: number, cargoColor: string, loaded: boolean,
+): void {
+  const len = cell * 1.5, wid = cell * 0.62;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(x + cell * 0.08, y + cell * 0.14, len * 0.45, wid * 0.42, Math.atan2(dy, dx), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.atan2(dy, dx));
+  // Fahrgestell
+  frect(ctx, -len / 2, -wid / 2, len, wid, '#37474f');
+  // Kabine vorn
+  frect(ctx, len * 0.18, -wid * 0.42, len * 0.3, wid * 0.84, '#78909c');
+  frect(ctx, len * 0.36, -wid * 0.3, len * 0.1, wid * 0.6, '#b0d4e8');
+  // Frachtcontainer hinten
+  const cargo = loaded ? cargoColor : '#546e7a';
+  frect(ctx, -len * 0.48, -wid * 0.4, len * 0.58, wid * 0.8, cargo);
+  if (loaded) frect(ctx, -len * 0.48, -wid * 0.08, len * 0.58, wid * 0.16, 'rgba(255,255,255,0.35)');
+  // Räder
+  ctx.fillStyle = '#10151a';
+  for (const [wx, wy] of [[-0.3, -0.52], [-0.05, -0.52], [0.3, -0.52], [-0.3, 0.52], [-0.05, 0.52], [0.3, 0.52]] as const) {
+    ctx.beginPath();
+    ctx.arc(len * wx, wid * wy, Math.max(1, wid * 0.14), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Scheinwerfer
+  blob(ctx, len * 0.5, -wid * 0.25, Math.max(1, wid * 0.07), '#fff9c4');
+  blob(ctx, len * 0.5, wid * 0.25, Math.max(1, wid * 0.07), '#fff9c4');
+  ctx.restore();
 }
 
 /** Nebeldecke einer Zelle eine Ebene unter der Ansicht: Milchschicht + weiche Flecken. */
@@ -503,6 +562,46 @@ function drawBuildingArt(ctx: CanvasRenderingContext2D, b: PlacedBuilding, px: n
       frect(ctx, X(0.42), Y(0.8), w * 0.16, h * 0.15, '#37474f');
       frect(ctx, X(0.45), Y(0.8), w * 0.1, h * 0.03, '#22d3ee');
       blob(ctx, X(0.5), Y(0.22), Math.max(1, w * 0.03), '#22d3ee'); // Antennen-Spitze
+      break;
+    }
+    case 'LOGISTICS_HUB': {
+      // Top-Down Logistikzentrum: zentrale Drehscheibe (Ring + Kern),
+      // vier Andock-Arme, Containerstapel an den Ecken, Leitlichter.
+      basePad(ctx, X(0.03), Y(0.03), w * 0.94, h * 0.94);
+      const cx = X(0.5), cy = Y(0.5);
+      // Andock-Arme (N/O/S/W)
+      frect(ctx, X(0.44), Y(0.05), w * 0.12, h * 0.2, '#455a64');
+      frect(ctx, X(0.44), Y(0.75), w * 0.12, h * 0.2, '#455a64');
+      frect(ctx, X(0.05), Y(0.44), w * 0.2, h * 0.12, '#455a64');
+      frect(ctx, X(0.75), Y(0.44), w * 0.2, h * 0.12, '#455a64');
+      // Drehscheibe
+      blob(ctx, cx, cy, w * 0.26, '#37474f');
+      fring(ctx, cx, cy, w * 0.21, '#22d3ee', Math.max(1, w * 0.014));
+      blob(ctx, cx, cy, w * 0.11, '#00897b');
+      blob(ctx, cx, cy, w * 0.045, '#ffffff');
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        blob(ctx, cx + Math.cos(a) * w * 0.21, cy + Math.sin(a) * w * 0.21, Math.max(1, w * 0.018), '#f9a825');
+      }
+      // Containerstapel in den Ecken (orange/blau/teal, gerippt)
+      const stacks: Array<[number, number, string, string]> = [
+        [0.07, 0.07, '#ef6c00', '#bf360c'], [0.78, 0.07, '#1565c0', '#0d47a1'],
+        [0.07, 0.78, '#00897b', '#00695c'], [0.78, 0.78, '#ef6c00', '#bf360c'],
+      ];
+      for (const [fx, fy, main, rib] of stacks) {
+        frect(ctx, X(fx), Y(fy), w * 0.15, h * 0.15, main);
+        frect(ctx, X(fx + 0.02), Y(fy + 0.02), w * 0.03, h * 0.11, rib);
+        frect(ctx, X(fx + 0.07), Y(fy + 0.02), w * 0.03, h * 0.11, rib);
+        frect(ctx, X(fx + 0.12), Y(fy + 0.02), w * 0.03, h * 0.11, rib);
+        frect(ctx, X(fx), Y(fy), w * 0.15, h * 0.02, 'rgba(255,255,255,0.35)');
+      }
+      // Radar-/Kommunikationsmast im Zentrum links-oben
+      blob(ctx, X(0.18), Y(0.22), w * 0.035, '#90a4ae');
+      blob(ctx, X(0.18), Y(0.22), Math.max(1, w * 0.014), '#22d3ee');
+      ctx.strokeStyle = 'rgba(34,211,238,0.5)';
+      ctx.lineWidth = Math.max(1, w * 0.008);
+      ctx.beginPath(); ctx.arc(X(0.18), Y(0.22), w * 0.07, -0.6, 0.9); ctx.stroke();
+      ctx.lineWidth = 1;
       break;
     }
     case 'HYDROPONICS': {

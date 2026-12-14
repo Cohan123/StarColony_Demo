@@ -82,8 +82,16 @@ dort eine **Anschlussstelle (Tor)** zur Planetenoberfläche
 (`src/planet/planetNetwork.ts`): Cyan-Pfeilring an der Randzelle,
 Torstation (Ring) am Kolonie-Tile auf der Planet/Embark-Karte.
 Kolonien mit Toren bilden ein **Versorgungsnetz**: paarweise Routen
-(gestrichelte Bögen) und tägliche Erz-/Güter-Ströme zwischen
-Überschuss- und Mangel-Kolonien (gedeckelt, deterministisch).
+(gestrichelte Bögen, Shuttle pendelt darauf) und tägliche
+Erz-/Güter-Ströme zwischen Überschuss- und Mangel-Kolonien
+(gedeckelt, deterministisch). **Logistikzentrum** (neu): Hier wird
+je Ressource Export/Import ein-/ausschaltbar (`routing`-Flags) und
+die Versandkapazität verdoppelt (8 Erz / 6 Güter je Route);
+ohne Zentrum gelten Standard-Richtlinien in Basis-Kapazität.
+Optisch simulieren Fahrzeuge den Warenverkehr: lokal Trucks auf
+Straßen zwischen verbundenen Gebäuden (Mine→Fabrik ore, Fabrik→
+Wohnhaus goods, Hydroponik→Wohnhaus food), auf Routen Shuttles —
+alles deterministische Funktionen der Zeit (`src/ui/vehicles.ts`).
 Routen-Status steht im Welt-Panel („Kolonien & Planetennetz“) und
 im Kolonie-Panel („Tor-Anschluss“).
 
@@ -120,8 +128,8 @@ alle abbaubaren Zellen zusätzlich als helle Baken. Legende + Erz-Stufe
 in der Zellinfo (`src/ui/resources.ts`).
 
 Gebäude haben echte Grundflächen mit eigenem Tile-Motiv je Typ
-(Fabrik/Kraftwerk/Lager **4×4**, Mine **2×2**, Wohnhaus **1×1**,
-Hydroponik **3×2**;
+(Fabrik/Kraftwerk/Lager/Logistikzentrum **4×4**, Mine **2×2**,
+Wohnhaus **1×1**, Hydroponik **3×2**;
 Klickzelle = Anker oben-links, alle Flächenzellen müssen Land +
 unbelegt sein, Mine-Anker braucht Erz ≥ 40 wie bisher). Motive (Top-Down-SciFi über der Grundfläche):
 Fabrik = Panel-Dachraster mit leuchtenden Oberlicht-Bändern,

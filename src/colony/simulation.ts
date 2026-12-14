@@ -9,7 +9,25 @@
  */
 import type { LocalMap } from '../local/localMap';
 
-export type BuildingType = 'MINE' | 'FACTORY' | 'POWER_PLANT' | 'STORAGE' | 'HABITAT' | 'HYDROPONICS';
+export type BuildingType = 'MINE' | 'FACTORY' | 'POWER_PLANT' | 'STORAGE' | 'HABITAT' | 'HYDROPONICS' | 'LOGISTICS_HUB';
+
+/** Handels-Richtung einer Kolonie (nur per Logistikzentrum änderbar, s. planetNetwork). */
+export interface RoutingPolicy {
+  exportOre: boolean;
+  exportGoods: boolean;
+  importOre: boolean;
+  importGoods: boolean;
+}
+
+export const DEFAULT_ROUTING: RoutingPolicy = {
+  exportOre: true, exportGoods: true, importOre: true, importGoods: true,
+};
+
+/** Routing einer Kolonie (migriert alte Stände auf Defaults). */
+export function routingOf(s: ColonyState): RoutingPolicy {
+  if (!s.routing) s.routing = { ...DEFAULT_ROUTING };
+  return s.routing;
+}
 
 /** Nahrung pro Hydroponik-Gebäude und Tag (bei Straßenverbindung). */
 export const HYDRO_FOOD_PER_DAY = 6;
@@ -40,7 +58,12 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
   STORAGE: { type: 'STORAGE', labelDe: 'Lager', costOre: 8, costGoods: 2, energyUse: 0, energyProduce: 0, foodProduce: 0, storageBonus: 200, housing: 0, footprintW: 4, footprintH: 4, description: '+200 Lagerkapazität für Erz und Güter. Grundfläche 4×4.' },
   HABITAT: { type: 'HABITAT', labelDe: 'Wohnhaus', costOre: 12, costGoods: 8, energyUse: 1, energyProduce: 0, foodProduce: 0, storageBonus: 0, housing: 10, footprintW: 1, footprintH: 1, description: 'Bietet 10 Kolonisten Wohnraum.' },
   HYDROPONICS: { type: 'HYDROPONICS', labelDe: 'Hydroponik', costOre: 18, costGoods: 8, energyUse: 2, energyProduce: 0, foodProduce: HYDRO_FOOD_PER_DAY, storageBonus: 0, housing: 0, footprintW: 3, footprintH: 2, description: `Erzeugt ${HYDRO_FOOD_PER_DAY} Nahrung/Tag (3×2 Gewächshaus, braucht Straßenverbindung). Bevölkerung isst 1 Nahrung/Tag.` },
+  LOGISTICS_HUB: { type: 'LOGISTICS_HUB', labelDe: 'Logistikzentrum', costOre: 30, costGoods: 15, energyUse: 3, energyProduce: 0, foodProduce: 0, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Steuert den interplanetaren Handel: Export/Import je Ressource (Erz/Güter) einstellbar, verdoppelt die Versandkapazität je Route. Ohne Zentrum gelten die Standard-Richtlinien.' },
 };
+
+export function hasLogisticsHub(s: ColonyState): boolean {
+  return s.buildings.some((b) => b.type === 'LOGISTICS_HUB');
+}
 
 export interface PlacedBuilding {
   id: number;
@@ -70,6 +93,8 @@ export interface ColonyState {
    * Versorgungs-Handel (`applyPlanetTrade` vor dem Tick, s. tickColony).
    */
   planetNetwork?: { connectedColonies: number; seed: number };
+  /** Handels-Richtlinien (Logistikzentrum); Defaults s. DEFAULT_ROUTING. */
+  routing?: RoutingPolicy;
   nextBuildingId: number;
 }
 
