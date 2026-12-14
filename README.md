@@ -101,11 +101,14 @@ in der Zellinfo (`src/ui/resources.ts`).
 Gebäude haben echte Grundflächen mit eigenem Tile-Motiv je Typ
 (Fabrik/Kraftwerk/Lager **4×4**, Mine **2×2**, Wohnhaus **1×1**;
 Klickzelle = Anker oben-links, alle Flächenzellen müssen Land +
-unbelegt sein, Mine-Anker braucht Erz ≥ 40 wie bisher). Motive:
-Fabrik = Sägezahn-Dach + Schornstein/Rauch + Rolltore, Kraftwerk =
-Kühlturm mit Dampf + Reaktorkuppel + Blitzmast, Lager = Wellblechhalle
-mit X-Tür + Containern, Mine = Stollen-Grube mit Strebwerk, Lorenwagen
-und Schienen, Wohnhaus = Satteldach-Haus. Beim Zeigen mit einem
+unbelegt sein, Mine-Anker braucht Erz ≥ 40 wie bisher). Motive (Top-Down-SciFi über der Grundfläche):
+Fabrik = Panel-Dachraster mit leuchtenden Oberlicht-Bändern,
+Abluft-Stapeln und Silo; Kraftwerk = Fusionsreaktor (konzentrische
+Ringe, Glow-Kern, radiale Kühlfinnen, Leitung zur Kuppel, Solarfeld);
+Lager = Hallendach mit Lüfterboxen + Containerfeld mit Bay-Markierung
+und Fahrspur; Mine = Bohrplattform + Terrassen-Grube mit leuchtenden
+Adern, Förderband und Lorenwagen von oben; Wohnhaus = Kuppel-Habitat
+mit Ringfundament, Fensterpunkten und Schleuse. Beim Zeigen mit einem
 Bauwerkzeug erscheint ein Geisterbild der Grundfläche (grün =
 platzierbar, rot = belegt/Wasser/Ebene/Kosten). Abriss per Klick auf
 eine beliebige Zelle der Fläche. Kosten/Effekte pro Gebäude

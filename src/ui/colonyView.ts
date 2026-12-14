@@ -285,6 +285,28 @@ function hazardStrip(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
   for (let i = 0; i < n; i++) frect(ctx, x + (w / n) * i, y, w / n, h, i % 2 ? '#263238' : '#f9a825');
 }
 
+function fring(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string, lw: number): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lw;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+}
+
+/** Abgeschrägte SciFi-Plattform unter Großgebäuden, mit Ecklichtern. */
+function basePad(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+  const c = Math.min(w, h) * 0.12;
+  fpoly(ctx, [
+    [x + c, y], [x + w - c, y], [x + w, y + c], [x + w, y + h - c],
+    [x + w - c, y + h], [x + c, y + h], [x, y + h - c], [x, y + c],
+  ], '#2f3942');
+  const r = Math.max(1, Math.min(w, h) * 0.022);
+  for (const [fx, fy] of [[0.06, 0.06], [0.94, 0.06], [0.06, 0.94], [0.94, 0.94]] as const) {
+    blob(ctx, x + fx * w, y + fy * h, r, '#22d3ee');
+  }
+}
+
 function drawBuildingArt(ctx: CanvasRenderingContext2D, b: PlacedBuilding, px: number, py: number, cell: number): void {
   const def = BUILDING_DEFS[b.type];
   const w = def.footprintW * cell, h = def.footprintH * cell;
@@ -297,116 +319,182 @@ function drawBuildingArt(ctx: CanvasRenderingContext2D, b: PlacedBuilding, px: n
   const Y = (f: number): number => py + f * h;
   switch (b.type) {
     case 'FACTORY': {
-      // Sägezahn-Dach (4 Zähne) mit Oberlichtern, dahinter Schornstein mit Rauch.
-      for (let i = 0; i < 4; i++) {
-        const zx = X(i * 0.25);
-        fpoly(ctx, [[zx, Y(0.54)], [zx + w * 0.25, Y(0.54)], [zx + w * 0.25, Y(0.16)]], '#607d8b');
-        frect(ctx, zx + w * 0.15, Y(0.3), w * 0.07, h * 0.14, '#b3e5fc');
+      // Top-Down: Dach-Panelraster (Helligkeit je Panel per Gebäude-Hash),
+      // leuchtende Oberlicht-Bänder, Abluft-Stapel + Silo als Kreise.
+      basePad(ctx, X(0.03), Y(0.03), w * 0.94, h * 0.94);
+      for (let row = 0; row < 4; row++) for (let col = 0; col < 4; col++) {
+        ctx.save();
+        ctx.globalAlpha = 0.88 + hash01(b.id, col, row, 31) * 0.12;
+        frect(ctx, X(0.1 + col * 0.2), Y(0.12 + row * 0.19), w * 0.185, h * 0.175, '#5b6b7a');
+        ctx.restore();
       }
-      frect(ctx, X(0.8), Y(0.04), w * 0.1, h * 0.5, '#455a64');
-      frect(ctx, X(0.79), Y(0.02), w * 0.12, h * 0.06, '#263238');
-      blob(ctx, X(0.76), Y(0.06), w * 0.045, 'rgba(220,228,235,0.85)');
-      blob(ctx, X(0.71), Y(0.02), w * 0.055, 'rgba(210,220,230,0.7)');
-      // Hallenwand + Fensterband + Rolltore
-      frect(ctx, X(0.04), Y(0.54), w * 0.92, h * 0.4, '#546e7a');
-      frect(ctx, X(0.04), Y(0.86), w * 0.92, h * 0.08, '#37474f');
-      for (const fx of [0.1, 0.3, 0.5, 0.7]) frect(ctx, X(fx), Y(0.58), w * 0.07, h * 0.06, '#ffd54f');
-      for (const fx of [0.08, 0.38, 0.68]) {
-        frect(ctx, X(fx), Y(0.68), w * 0.22, h * 0.24, '#263238');
-        frect(ctx, X(fx), Y(0.74), w * 0.22, h * 0.02, '#78909c');
-        frect(ctx, X(fx), Y(0.82), w * 0.22, h * 0.02, '#78909c');
+      frect(ctx, X(0.12), Y(0.3), w * 0.76, h * 0.05, '#22d3ee');
+      frect(ctx, X(0.12), Y(0.62), w * 0.76, h * 0.05, '#22d3ee');
+      frect(ctx, X(0.12), Y(0.325), w * 0.76, h * 0.018, '#cffafe');
+      frect(ctx, X(0.12), Y(0.645), w * 0.76, h * 0.018, '#cffafe');
+      for (const [fx, fy] of [[0.24, 0.24], [0.76, 0.24]] as const) {
+        blob(ctx, X(fx), Y(fy), w * 0.07, '#78909c');
+        blob(ctx, X(fx), Y(fy), w * 0.038, '#1c242c');
+        blob(ctx, X(fx), Y(fy), w * 0.018, '#455a64');
       }
-      hazardStrip(ctx, X(0.04), Y(0.94), w * 0.92, h * 0.05);
+      blob(ctx, X(0.8), Y(0.74), w * 0.09, '#90a4ae');
+      fring(ctx, X(0.8), Y(0.74), w * 0.065, '#607d8b', Math.max(1, w * 0.012));
+      blob(ctx, X(0.8), Y(0.74), w * 0.03, '#37474f');
+      for (const fx of [0.16, 0.3, 0.44]) blob(ctx, X(fx), Y(0.82), Math.max(1, w * 0.016), '#f9a825');
+      hazardStrip(ctx, X(0.06), Y(0.93), w * 0.88, h * 0.035);
       break;
     }
     case 'POWER_PLANT': {
-      // Kühlturm (Trapez mit dunkler Mündung) + Dampfwolken, Reaktor-Kuppel, Blitzmast.
-      fpoly(ctx, [[X(0.1), Y(0.78)], [X(0.18), Y(0.34)], [X(0.42), Y(0.34)], [X(0.5), Y(0.78)]], '#90a4ae');
-      frect(ctx, X(0.17), Y(0.52), w * 0.26, h * 0.025, '#78909c');
-      frect(ctx, X(0.14), Y(0.64), w * 0.32, h * 0.025, '#78909c');
+      // Top-Down Fusionsreaktor: Kühlfinnen radial, konzentrische Ringe,
+      // Glow-Kern; Sekundär-Kuppel per Leitung angebunden, Solarfeld.
+      basePad(ctx, X(0.03), Y(0.03), w * 0.94, h * 0.94);
+      const cx = X(0.36), cy = Y(0.48);
+      ctx.save(); ctx.globalAlpha = 0.3; blob(ctx, cx, cy, w * 0.32, '#22d3ee'); ctx.restore();
       ctx.fillStyle = '#546e7a';
-      ctx.beginPath(); ctx.ellipse(X(0.3), Y(0.34), w * 0.13, h * 0.05, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#263238';
-      ctx.beginPath(); ctx.ellipse(X(0.3), Y(0.34), w * 0.09, h * 0.032, 0, 0, Math.PI * 2); ctx.fill();
-      blob(ctx, X(0.26), Y(0.22), w * 0.055, 'rgba(235,242,248,0.9)');
-      blob(ctx, X(0.33), Y(0.16), w * 0.07, 'rgba(225,235,244,0.75)');
-      blob(ctx, X(0.4), Y(0.1), w * 0.06, 'rgba(215,228,240,0.6)');
-      // Kuppel
-      ctx.fillStyle = '#00897b';
-      ctx.beginPath(); ctx.arc(X(0.68), Y(0.74), w * 0.17, Math.PI, 0); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.35)';
-      ctx.beginPath(); ctx.ellipse(X(0.62), Y(0.63), w * 0.05, h * 0.03, -0.5, 0, Math.PI * 2); ctx.fill();
-      // Blitzmast + Blitz
-      ctx.strokeStyle = '#37474f';
-      ctx.lineWidth = Math.max(1, w * 0.015);
-      ctx.beginPath(); ctx.moveTo(X(0.9), Y(0.78)); ctx.lineTo(X(0.9), Y(0.16)); ctx.stroke();
-      fpoly(ctx, [[X(0.905), Y(0.1)], [X(0.845), Y(0.3)], [X(0.895), Y(0.3)], [X(0.83), Y(0.48)], [X(0.95), Y(0.27)], [X(0.9), Y(0.27)]], '#ffeb3b');
-      // Plattform + Warnstreifen + Leuchtfenster
-      frect(ctx, X(0.04), Y(0.78), w * 0.92, h * 0.16, '#455a64');
-      hazardStrip(ctx, X(0.04), Y(0.94), w * 0.92, h * 0.05);
-      for (const fx of [0.14, 0.3, 0.62, 0.78]) frect(ctx, X(fx), Y(0.82), w * 0.06, h * 0.05, '#ffb74d');
+      for (let i = 0; i < 8; i++) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((i * Math.PI) / 4);
+        ctx.fillRect(w * 0.24, -h * 0.032, w * 0.13, h * 0.064);
+        ctx.restore();
+      }
+      blob(ctx, cx, cy, w * 0.26, '#455a64');
+      blob(ctx, cx, cy, w * 0.2, '#00897b');
+      blob(ctx, cx, cy, w * 0.13, '#22d3ee');
+      blob(ctx, cx, cy, w * 0.055, '#ffffff');
+      fring(ctx, cx, cy, w * 0.26, '#263238', Math.max(1, w * 0.014));
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 8;
+        blob(ctx, cx + Math.cos(a) * w * 0.23, cy + Math.sin(a) * w * 0.23, Math.max(1, w * 0.018), '#cffafe');
+      }
+      // Leitung Reaktor -> Kuppel (dunkles Kabel, cyan Seele)
+      ctx.strokeStyle = '#263238';
+      ctx.lineWidth = Math.max(1.5, w * 0.045);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(X(0.8), Y(0.28)); ctx.stroke();
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = Math.max(1, w * 0.014);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(X(0.8), Y(0.28)); ctx.stroke();
+      ctx.lineWidth = 1;
+      // Kuppel von oben
+      blob(ctx, X(0.8), Y(0.28), w * 0.11, '#26a69a');
+      fring(ctx, X(0.8), Y(0.28), w * 0.085, '#00695c', Math.max(1, w * 0.012));
+      ctx.save(); ctx.globalAlpha = 0.5;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.ellipse(X(0.77), Y(0.25), w * 0.035, h * 0.02, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      // Solar-Paneele (von oben: dunkelblaue Rasterfelder)
+      for (let i = 0; i < 3; i++) {
+        frect(ctx, X(0.6 + i * 0.12), Y(0.76), w * 0.1, h * 0.13, '#1565c0');
+        frect(ctx, X(0.6 + i * 0.12), Y(0.815), w * 0.1, h * 0.012, '#90caf9');
+      }
+      frect(ctx, X(0.08), Y(0.84), w * 0.3, h * 0.08, '#37474f');
+      for (const fx of [0.12, 0.2, 0.28]) blob(ctx, X(fx), Y(0.88), Math.max(1, w * 0.014), '#ffb74d');
+      hazardStrip(ctx, X(0.06), Y(0.93), w * 0.88, h * 0.035);
       break;
     }
     case 'STORAGE': {
-      // Wellblech-Halle mit Trapez-Dach, Schiebetür mit X-Strebe, Container davor.
-      frect(ctx, X(0.08), Y(0.34), w * 0.84, h * 0.48, '#8d6e63');
-      for (let i = 0; i < 5; i++) frect(ctx, X(0.08), Y(0.42 + i * 0.09), w * 0.84, h * 0.015, '#6d4c41');
-      fpoly(ctx, [[X(0.04), Y(0.36)], [X(0.16), Y(0.2)], [X(0.84), Y(0.2)], [X(0.96), Y(0.36)]], '#5d4037');
-      frect(ctx, X(0.12), Y(0.4), w * 0.2, h * 0.05, '#ffffff');
-      frect(ctx, X(0.4), Y(0.52), w * 0.2, h * 0.3, '#4e342e');
-      ctx.strokeStyle = '#8d6e63';
-      ctx.lineWidth = Math.max(1, w * 0.012);
-      ctx.beginPath();
-      ctx.moveTo(X(0.4), Y(0.52)); ctx.lineTo(X(0.6), Y(0.82));
-      ctx.moveTo(X(0.6), Y(0.52)); ctx.lineTo(X(0.4), Y(0.82));
-      ctx.stroke();
-      // Container (orange/blau) mit Rippen + Kistenstapel
-      frect(ctx, X(0.06), Y(0.82), w * 0.3, h * 0.12, '#ef6c00');
-      frect(ctx, X(0.64), Y(0.82), w * 0.3, h * 0.12, '#1565c0');
-      for (const fx of [0.12, 0.2, 0.28]) frect(ctx, X(fx), Y(0.82), w * 0.015, h * 0.12, '#bf360c');
-      for (const fx of [0.7, 0.78, 0.86]) frect(ctx, X(fx), Y(0.82), w * 0.015, h * 0.12, '#0d47a1');
-      frect(ctx, X(0.8), Y(0.68), w * 0.12, h * 0.12, '#a1887f');
-      frect(ctx, X(0.83), Y(0.57), w * 0.09, h * 0.09, '#bcaaa4');
+      // Top-Down: Hallendach mit Nähte + Lüfterboxen links, Containerfeld
+      // rechts (Container von oben = gerippte Rechtecke), Fahrspur unten.
+      basePad(ctx, X(0.03), Y(0.03), w * 0.94, h * 0.94);
+      frect(ctx, X(0.08), Y(0.1), w * 0.54, h * 0.64, '#5b6b7a');
+      for (let i = 0; i < 5; i++) frect(ctx, X(0.08), Y(0.2 + i * 0.12), w * 0.54, h * 0.014, '#455a64');
+      frect(ctx, X(0.08), Y(0.38), w * 0.54, h * 0.03, '#78909c'); // Firstlinie
+      frect(ctx, X(0.14), Y(0.2), w * 0.2, h * 0.07, '#1565c0');  // Solarstreifen auf dem Dach
+      for (const [fx, fy] of [[0.2, 0.55], [0.48, 0.55]] as const) {
+        frect(ctx, X(fx - 0.05), Y(fy - 0.05), w * 0.1, h * 0.1, '#455a64');
+        blob(ctx, X(fx), Y(fy), w * 0.028, '#263238');
+        ctx.strokeStyle = '#90a4ae';
+        ctx.lineWidth = Math.max(1, w * 0.008);
+        ctx.beginPath();
+        ctx.moveTo(X(fx - 0.04), Y(fy)); ctx.lineTo(X(fx + 0.04), Y(fy));
+        ctx.moveTo(X(fx), Y(fy - 0.04)); ctx.lineTo(X(fx), Y(fy + 0.04));
+        ctx.stroke();
+      }
+      // Containerfeld rechts: drei Container mit Rippen, Bay-Markierung
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = Math.max(1, w * 0.01);
+      ctx.strokeRect(X(0.67), Y(0.07), w * 0.27, h * 0.72);
+      const containers: Array<[string, string]> = [['#ef6c00', '#bf360c'], ['#1565c0', '#0d47a1'], ['#00897b', '#00695c']];
+      containers.forEach(([main, rib], idx) => {
+        const cy0 = 0.1 + idx * 0.23;
+        frect(ctx, X(0.7), Y(cy0), w * 0.21, h * 0.17, main);
+        for (const fx of [0.75, 0.8, 0.85]) frect(ctx, X(fx), Y(cy0), w * 0.014, h * 0.17, rib);
+        frect(ctx, X(0.705), Y(cy0 + 0.012), w * 0.03, h * 0.03, '#ffffff');
+      });
+      // Fahrspur mit Mittellinie unten
+      frect(ctx, X(0.08), Y(0.84), w * 0.86, h * 0.09, '#37474f');
+      for (let i = 0; i < 6; i++) frect(ctx, X(0.12 + i * 0.14), Y(0.88), w * 0.08, h * 0.014, '#f9a825');
+      hazardStrip(ctx, X(0.06), Y(0.95), w * 0.88, h * 0.03);
       break;
     }
     case 'HABITAT': {
-      // Wohnhaus: Schornstein, Satteldach, Tür + Fenster, Weg.
-      frect(ctx, X(0.66), Y(0.18), w * 0.12, h * 0.22, '#8d8d8d');
-      frect(ctx, X(0.2), Y(0.48), w * 0.6, h * 0.4, '#f3e5c3');
-      fpoly(ctx, [[X(0.08), Y(0.52)], [X(0.5), Y(0.16)], [X(0.92), Y(0.52)]], '#b03a2e');
-      frect(ctx, X(0.44), Y(0.64), w * 0.16, h * 0.24, '#6d4c2f');
-      blob(ctx, X(0.56), Y(0.77), Math.max(1, w * 0.025), '#ffd54f');
-      frect(ctx, X(0.26), Y(0.58), w * 0.15, h * 0.15, '#ffd54f');
-      frect(ctx, X(0.32), Y(0.58), w * 0.02, h * 0.15, '#6d4c2f');
-      frect(ctx, X(0.26), Y(0.64), w * 0.15, h * 0.02, '#6d4c2f');
-      frect(ctx, X(0.44), Y(0.9), w * 0.16, h * 0.1, '#c9b18c');
+      // Top-Down Kuppel-Habitat: Ringfundament, Kuppel mit Lichtreflex +
+      // Panelbögen, Leuchtfenster im unteren Bogen, Schleuse nach Süden.
+      blob(ctx, X(0.5), Y(0.5), w * 0.44, '#39424d');
+      blob(ctx, X(0.5), Y(0.5), w * 0.35, '#90a4ae');
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.ellipse(X(0.42), Y(0.4), w * 0.14, h * 0.09, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = '#607d8b';
+      ctx.lineWidth = Math.max(1, w * 0.025);
+      ctx.beginPath(); ctx.arc(X(0.5), Y(0.5), w * 0.26, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+      ctx.beginPath(); ctx.arc(X(0.5), Y(0.5), w * 0.18, Math.PI * 0.1, Math.PI * 0.9); ctx.stroke();
+      ctx.lineWidth = 1;
+      for (const deg of [50, 90, 130]) {
+        const a = (deg * Math.PI) / 180;
+        blob(ctx, X(0.5) + Math.cos(a) * w * 0.28, Y(0.5) + Math.sin(a) * w * 0.28, Math.max(1, w * 0.032), '#ffd54f');
+      }
+      frect(ctx, X(0.42), Y(0.8), w * 0.16, h * 0.15, '#37474f');
+      frect(ctx, X(0.45), Y(0.8), w * 0.1, h * 0.03, '#22d3ee');
+      blob(ctx, X(0.5), Y(0.22), Math.max(1, w * 0.03), '#22d3ee'); // Antennen-Spitze
       break;
     }
     case 'MINE': {
-      // Stollen-Grube (abgestufte Terrassen), Holz-Strebwerk, Lorenwagen auf Schienen.
-      frect(ctx, X(0.06), Y(0.18), w * 0.88, h * 0.64, '#4a3226');
-      frect(ctx, X(0.14), Y(0.28), w * 0.72, h * 0.48, '#38251b');
-      frect(ctx, X(0.22), Y(0.38), w * 0.56, h * 0.32, '#241611');
-      frect(ctx, X(0.1), Y(0.04), w * 0.05, h * 0.3, '#6d4c2f');
-      frect(ctx, X(0.3), Y(0.04), w * 0.05, h * 0.3, '#6d4c2f');
-      frect(ctx, X(0.06), Y(0.04), w * 0.34, h * 0.07, '#5d4037');
-      // Schienen vom Wagen zur Vorderkante
-      ctx.strokeStyle = '#90a4ae';
-      ctx.lineWidth = Math.max(1, w * 0.015);
+      // Top-Down Bohrgelände: Plattform mit Bohrturm-Kopf, Terrassen-Grube
+      // mit leuchtenden Adern, Förderband zum Lorenwagen.
+      basePad(ctx, X(0.03), Y(0.03), w * 0.94, h * 0.94);
+      // Grube (Terrassen) rechts-unten
+      frect(ctx, X(0.34), Y(0.34), w * 0.6, h * 0.6, '#4a3226');
+      frect(ctx, X(0.42), Y(0.44), w * 0.44, h * 0.42, '#38251b');
+      frect(ctx, X(0.5), Y(0.54), w * 0.28, h * 0.22, '#241611');
+      // Leuchtende Erzader quer durch die Terrassen
+      ctx.strokeStyle = '#22d3ee';
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = Math.max(1, w * 0.018);
       ctx.beginPath();
-      ctx.moveTo(X(0.47), Y(0.84)); ctx.lineTo(X(0.36), Y(0.99));
-      ctx.moveTo(X(0.58), Y(0.84)); ctx.lineTo(X(0.66), Y(0.99));
+      ctx.moveTo(X(0.38), Y(0.86)); ctx.lineTo(X(0.52), Y(0.68)); ctx.lineTo(X(0.64), Y(0.72)); ctx.lineTo(X(0.8), Y(0.5));
       ctx.stroke();
-      // Wagen mit Erzbrocken + Rädern
-      fpoly(ctx, [[X(0.42), Y(0.64)], [X(0.66), Y(0.64)], [X(0.62), Y(0.8)], [X(0.46), Y(0.8)]], '#795548');
-      blob(ctx, X(0.47), Y(0.62), w * 0.035, '#f59e0b');
-      blob(ctx, X(0.54), Y(0.6), w * 0.04, '#fbbf24');
-      blob(ctx, X(0.61), Y(0.63), w * 0.032, '#f59e0b');
-      blob(ctx, X(0.48), Y(0.84), w * 0.04, '#263238');
-      blob(ctx, X(0.6), Y(0.84), w * 0.04, '#263238');
-      // Erzglitzer in der Grube
-      frect(ctx, X(0.28), Y(0.42), w * 0.05, h * 0.05, '#f59e0b');
-      frect(ctx, X(0.63), Y(0.54), w * 0.045, h * 0.045, '#fbbf24');
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 1;
+      frect(ctx, X(0.56), Y(0.6), w * 0.05, h * 0.05, '#f59e0b');
+      frect(ctx, X(0.74), Y(0.42), w * 0.045, h * 0.045, '#fbbf24');
+      // Bohrplattform oben-links mit Bohrkopf + Eckposten
+      frect(ctx, X(0.06), Y(0.06), w * 0.4, h * 0.38, '#455a64');
+      frect(ctx, X(0.06), Y(0.06), w * 0.4, h * 0.05, '#f9a825');
+      blob(ctx, X(0.26), Y(0.25), w * 0.09, '#607d8b');
+      blob(ctx, X(0.26), Y(0.25), w * 0.05, '#1c242c');
+      blob(ctx, X(0.26), Y(0.25), w * 0.022, '#b0bec5');
+      for (const [fx, fy] of [[0.1, 0.1], [0.42, 0.1], [0.1, 0.4], [0.42, 0.4]] as const) {
+        blob(ctx, X(fx), Y(fy), Math.max(1, w * 0.018), '#ffd54f');
+      }
+      // Förderband von der Plattform in die Grube
+      ctx.strokeStyle = '#263238';
+      ctx.lineWidth = Math.max(1.5, w * 0.07);
+      ctx.beginPath(); ctx.moveTo(X(0.44), Y(0.32)); ctx.lineTo(X(0.66), Y(0.62)); ctx.stroke();
+      ctx.strokeStyle = '#90a4ae';
+      ctx.lineWidth = Math.max(1, w * 0.014);
+      ctx.beginPath(); ctx.moveTo(X(0.44), Y(0.32)); ctx.lineTo(X(0.66), Y(0.62)); ctx.stroke();
+      ctx.lineWidth = 1;
+      blob(ctx, X(0.52), Y(0.44), Math.max(1, w * 0.03), '#f59e0b');
+      blob(ctx, X(0.59), Y(0.54), Math.max(1, w * 0.026), '#fbbf24');
+      // Lorenwagen (von oben) am Bandende
+      frect(ctx, X(0.68), Y(0.68), w * 0.26, h * 0.2, '#795548');
+      frect(ctx, X(0.7), Y(0.7), w * 0.22, h * 0.16, '#5d4037');
+      blob(ctx, X(0.75), Y(0.76), w * 0.03, '#f59e0b');
+      blob(ctx, X(0.82), Y(0.8), w * 0.035, '#fbbf24');
+      blob(ctx, X(0.89), Y(0.75), w * 0.028, '#f59e0b');
       break;
     }
   }
