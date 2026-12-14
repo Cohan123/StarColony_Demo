@@ -107,6 +107,9 @@ class App {
     this.canvas.addEventListener('dblclick', () => this.resetZoom());
     document.addEventListener('keydown', (ev) => this.onKeyDown(ev));
 
+    el<HTMLSelectElement>('colony-select').addEventListener('change', (ev) => {
+      this.selectColony(Number((ev.target as HTMLSelectElement).value));
+    });
     el<HTMLButtonElement>('btn-save').addEventListener('click', () => this.saveGame());
     el<HTMLButtonElement>('btn-load').addEventListener('click', () => this.loadGame());
     el<HTMLInputElement>('file-load').addEventListener('change', (ev) => this.loadFromFile(ev));
@@ -590,17 +593,26 @@ class App {
     this.refresh();
   }
 
-  private toggleAutoplay(): void {
-    if (this.autoplay) {
-      this.stopAutoplay();
-    } else {
-      this.autoplay = true;
-      this.autoTimer = window.setInterval(() => this.doTick(), 1000);
+  /** Spielgeschwindigkeit: 0 Pause, 1..3 = ×1/×2/×3 (Intervall 1000/500/250 ms). */
+  private speedLevel = 0;
+
+  private setSpeed(level: number): void {
+    this.speedLevel = Math.min(3, Math.max(0, Math.round(level)));
+    if (this.autoTimer !== null) { clearInterval(this.autoTimer); this.autoTimer = null; }
+    this.autoplay = this.speedLevel > 0;
+    if (this.speedLevel > 0) {
+      const ms = this.speedLevel === 1 ? 1000 : this.speedLevel === 2 ? 500 : 250;
+      this.autoTimer = window.setInterval(() => this.doTick(), ms);
     }
     this.renderPanel();
   }
 
+  private toggleAutoplay(): void {
+    this.setSpeed(this.speedLevel > 0 ? 0 : 1);
+  }
+
   private stopAutoplay(): void {
+    this.speedLevel = 0;
     this.autoplay = false;
     if (this.autoTimer !== null) { clearInterval(this.autoTimer); this.autoTimer = null; }
   }
@@ -653,6 +665,18 @@ class App {
       btn.classList.toggle('active', v === this.view);
     });
     el<HTMLDivElement>('resources').classList.toggle('hidden', !this.state.colony);
+    // Baumenu links nur in der Kolonieansicht; Kolonie-Pulldown oben bei ≥2 Kolonien.
+    el<HTMLElement>('leftpanel').classList.toggle('hidden', this.view !== 'colony');
+    const sel = el<HTMLSelectElement>('colony-select');
+    const n = this.state.colonies.length;
+    sel.classList.toggle('hidden', n < 2);
+    if (n >= 2) {
+      const want = String(this.state.activeColonyIndex ?? 0);
+      if (sel.options.length !== n || sel.value !== want) {
+        sel.innerHTML = this.state.colonies.map((rec, i) =>
+          `<option value="${i}" ${i === (this.state.activeColonyIndex ?? 0) ? 'selected' : ''}>Kolonie ${i + 1} (${rec.local.parentTileX}, ${rec.local.parentTileY})</option>`).join('');
+      }
+    }
   }
 
   /** Handels-Vorschau (Klon-Trick): Tages-Deltas für Erz/Güter der aktiven Kolonie. */
@@ -845,9 +869,8 @@ class App {
 
   private updateHoverInfo(): void {
     const host = document.getElementById('tile-info');
-    if (!host) return;
     const target = this.view === 'world' ? this.hoverTile : null;
-    if (target !== null && this.world) host.innerHTML = this.tileInfoHtml(target);
+    if (host && target !== null && this.world) host.innerHTML = this.tileInfoHtml(target);
     const cellHost = document.getElementById('cell-info');
     if (cellHost && this.view === 'colony' && this.state.local && this.hoverCell) {
       const t = this.state.local.tiles[this.hoverCell.y * this.state.local.width + this.hoverCell.x];
@@ -874,7 +897,50 @@ class App {
           <span class="k">Gewässer</span><span class="v">${t.water}</span>
           <span class="k">Gebäude</span><span class="v">${b ? BUILDING_DEFS[b.type].labelDe : '—'}</span>
         </div>`;
+      this.renderContextBox();
     }
+  }
+
+  /** Kontext-Box: Routing am Logistikzentrum, sonst Gebäude-/Zellinfo zur Mausposition. */
+  private renderContextBox(): void {
+    const host = document.getElementById('context-info');
+    if (!host || this.view !== 'colony' || !this.state.local || !this.state.colony) return;
+    const c = this.state.colony;
+    const hovered = this.hoverCell ? buildingAtCell(c, this.hoverCell.x, this.hoverCell.y) : undefined;
+    if (hovered && hovered.type === 'LOGISTICS_HUB') {
+      const r = routingOf(c);
+      const chk = (id: 'exportOre' | 'exportGoods' | 'importOre' | 'importGoods', label: string) =>
+        `<label><input id="route-${id}" type="checkbox" ${r[id] ? 'checked' : ''} /> ${label}</label>`;
+      host.innerHTML = `
+        <p><b>Logistikzentrum</b> (${hovered.x}, ${hovered.y}) — Versandkapazität verdoppelt
+        (8 Erz / 6 Güter je Route).</p>
+        <div class="kv">
+          <span class="k">Export</span><span class="v">${chk('exportOre', 'Erz')} ${chk('exportGoods', 'Güter')}</span>
+          <span class="k">Import</span><span class="v">${chk('importOre', 'Erz')} ${chk('importGoods', 'Güter')}</span>
+        </div>
+        <p>Bestimmt, welche Waren/Ressourcen diese Kolonie über die Tor-Routen mit anderen Kolonien austauscht.</p>`;
+      for (const id of ['exportOre', 'exportGoods', 'importOre', 'importGoods'] as const) {
+        const box = document.getElementById(`route-${id}`) as HTMLInputElement | null;
+        box?.addEventListener('change', () => { routingOf(c)[id] = box.checked; });
+      }
+      return;
+    }
+    if (hovered) {
+      const def = BUILDING_DEFS[hovered.type];
+      const connected = roadComponents(c).connected.has(hovered.id);
+      host.innerHTML = `
+        <p><b>${def.labelDe}</b> (${hovered.x}, ${hovered.y}) · ${def.footprintW}×${def.footprintH}</p>
+        <p>${def.description}</p>
+        <div class="kv">
+          <span class="k">Status</span><span class="v">${connected ? 'verbunden ✓' : 'nicht verbunden ⚠ (Straße bauen)'}</span>
+        </div>`;
+      return;
+    }
+    if (this.hoverCell && roadAt(c, this.hoverCell.x, this.hoverCell.y)) {
+      host.innerHTML = `<p><b>Straße</b> (${this.hoverCell.x}, ${this.hoverCell.y}) — Abriss mit dem Abriss-Werkzeug.</p>`;
+      return;
+    }
+    host.innerHTML = `<p>Zeige mit der Maus auf ein Gebäude — hier erscheinen kontextbezogene Optionen (z. B. Routing am Logistikzentrum).</p>`;
   }
 
   private renderColonyPanel(): void {
@@ -898,10 +964,40 @@ class App {
     const colonySwitch = this.state.colonies.length > 1
       ? `<div class="row">${this.state.colonies.map((rec, i) => `<button data-switch-colony="${i}" class="${i === this.state.activeColonyIndex ? 'selected' : ''}">Kolonie ${i + 1} (${rec.local.parentTileX}, ${rec.local.parentTileY})</button>`).join('')}</div>`
       : '';
+    // Linke Sidebar: Baumenu (alle Gebäudetypen) + Werkzeuge darunter.
+    const buildingTools = tools.filter((t) => t.id !== 'ROAD' && t.id !== 'ROUTE' && t.id !== 'DEMOLISH');
+    const werkzeuge = tools.filter((t) => t.id === 'ROAD' || t.id === 'ROUTE' || t.id === 'DEMOLISH');
+    const toolDesc = this.tool === 'DEMOLISH'
+      ? 'Klicke ein Gebäude oder eine Straße zum Abreißen.'
+      : this.tool === 'ROAD'
+        ? `Ziehen malt Straßen (${ROAD_COST_ORE} Erz/Zelle). Nur verbundene Gebäude tauschen Waren aus — ⚠ = nicht verbunden.`
+        : this.tool === 'ROUTE'
+          ? 'Manuelle Logistikroute: Quelle-Gebäude klicken, dann Ziel-Gebäude. Fahrzeuge fahren ausschließlich auf Straßen.'
+          : BUILDING_DEFS[this.tool as BuildingType].description;
+    el<HTMLDivElement>('leftpanel-content').innerHTML = `
+      <h2>Baumenu</h2>
+      <p>Alle Gebäudetypen — Kosten und Grundfläche je Typ.</p>
+      <div class="palette">
+        ${buildingTools.map((t) => `<button data-tool="${t.id}" class="${this.tool === t.id ? 'selected' : ''}">${t.label}<small>${t.sub}</small></button>`).join('')}
+      </div>
+      <div class="box">
+        <h3>Werkzeuge</h3>
+        <div class="palette">
+          ${werkzeuge.map((t) => `<button data-tool="${t.id}" class="${this.tool === t.id ? 'selected' : ''}">${t.label}<small>${t.sub}</small></button>`).join('')}
+        </div>
+        <p id="tool-desc">${toolDesc}</p>
+        <label><input id="chk-resources" type="checkbox" ${this.showResourceOverlay ? 'checked' : ''} /> Ressourcen-Overlay (Baken um Erz ≥ 40)</label>
+      </div>`;
     el<HTMLDivElement>('panel-content').innerHTML = `
       <h2>Kolonie ${((this.state.activeColonyIndex ?? 0) + 1)} — Tag ${c.tick}</h2>
       ${colonySwitch}
       <p>${this.state.colonies.length} Kolonie(n) auf dieser Welt · Tag-Tick läuft über alle; Handel nur zwischen Tor-Kolonien.</p>
+      <div class="box">
+        <h3>Karte — Zoom & Ebenen</h3>
+        <div class="row"><button id="btn-level-down">Ebene ↓</button><span id="level-readout">${levelLabel(this.colonyView.getLevel())}</span><button id="btn-level-up">Ebene ↑</button></div>
+        <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
+        <p>Mausrad = Ebene blättern (−3…+5), Strg+Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen. Bauen nur auf der Oberflächen-Ebene der Zelle.</p>
+      </div>
       <div class="kv">
         <span class="k">Erz / Güter</span><span class="v">${Math.floor(c.ore)} / ${Math.floor(c.goods)} (Lager ${storageCapText(c)})</span>
         <span class="k">Nahrung</span><span class="v">${Math.floor(foodOf(c))} (Verbrauch ${c.population}/Tag)</span>
@@ -924,51 +1020,42 @@ class App {
       <div class="kv">
         <span class="k">Tor-Anschluss</span><span class="v">${(() => { const g = this.state.local && this.state.colony ? gateAnchors(this.state.local, this.state.colony) : null; return g ? `${g.count} Rand-Zelle(n) — Route aktiv` : 'kein Tor: Straße an den Kartenrand führen'; })()}</span>
       </div>
-      <h3>Logistik & Handel</h3>
-      ${(() => {
-        const hub = hasLogisticsHub(c);
-        const r = routingOf(c);
-        const chk = (id: string, label: string, on: boolean) =>
-          `<label><input id="route-${id}" type="checkbox" ${on ? 'checked' : ''} ${hub ? '' : 'disabled'} /> ${label}</label>`;
-        return `<p>${hub ? 'Logistikzentrum aktiv: Richtlinien gelten, Versandkapazität verdoppelt (8 Erz / 6 Güter je Route).' : 'Kein Logistikzentrum: Standard-Richtlinien (alles ein, Basis-Kapazität). Baue ein Logistikzentrum (4×4), um Export/Import je Ressource zu steuern.'}</p>
-        <div class="kv">
-          <span class="k">Export</span><span class="v">${chk('exportOre', 'Erz', r.exportOre)} ${chk('exportGoods', 'Güter', r.exportGoods)}</span>
-          <span class="k">Import</span><span class="v">${chk('importOre', 'Erz', r.importOre)} ${chk('importGoods', 'Güter', r.importGoods)}</span>
-        </div>
-        <p>Fahrzeuge & Shuttles bewegen Erz/Güter/Nahrung auf Straßen und Routen — nur zwischen verbundenen Gebäuden/Kolonien.</p>`;
-      })()}
-      <div class="row"><button id="btn-level-down">Ebene ↓</button><span id="level-readout">${levelLabel(this.colonyView.getLevel())}</span><button id="btn-level-up">Ebene ↑</button></div>
-      <p>Ebenen wie in DF: Mausrad blättert (−3…+5), darunter Gestein mit Erz/Aquifer, darüber Himmel. Bauen nur auf der Oberflächen-Ebene der Zelle.</p>
-      <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
-      <p>Strg+Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
+      <p>Logistik/Routing steht im Kontext-Menü unten — Maus über ein Logistikzentrum bewegen.</p>
       <h3>Ressourcen</h3>
       <div class="kv">
         <span class="k"><span style="color:#d97706">◆</span> Erz mäßig</span><span class="v">40–59 (abbaubar)</span>
         <span class="k"><span style="color:#f59e0b">◆</span> Erz gut</span><span class="v">60–79</span>
         <span class="k"><span style="color:#22d3ee">◆</span> Erz reich</span><span class="v">80+</span>
       </div>
-      <label><input id="chk-resources" type="checkbox" ${this.showResourceOverlay ? 'checked' : ''} /> Ressourcen-Overlay (Baken um Erz ≥ 40)</label>
-      <h3>Zelle</h3>
-      <div id="cell-info"><p>Zeige auf eine Zelle der Karte.</p></div>
-      <h3>Bauen</h3>
-      <div class="palette">
-        ${tools.map((t) => `<button data-tool="${t.id}" class="${this.tool === t.id ? 'selected' : ''}">${t.label}<small>${t.sub}</small></button>`).join('')}
+      <div class="box">
+        <h3>Zelle</h3>
+        <p>Informationen zu Boden, Ressourcen und Gebäuden — beim Zeigen mit der Maus auf ein Feld.</p>
+        <div id="cell-info"><p>Zeige auf eine Zelle der Karte.</p></div>
       </div>
-      <p id="tool-desc">${this.tool === 'DEMOLISH' ? 'Klicke ein Gebäude oder eine Straße zum Abreißen.' : this.tool === 'ROAD' ? `Ziehen malt Straßen (${ROAD_COST_ORE} Erz/Zelle). Nur verbundene Gebäude tauschen Waren aus: Minen fördern nur angebunden, Fabriken brauchen eine Mine im selben Netz, Wohnhäuser wachsen nur angebunden. ⚠ am Gebäude = nicht verbunden.` : this.tool === 'ROUTE' ? 'Manuelle Logistikroute: Quelle-Gebäude klicken, dann Ziel-Gebäude. Fahrzeuge fahren ausschließlich auf Straßen (Ziel = Straßenkante am Gebäude) — dafür muss ein Straßenpfad zwischen beiden existieren. Auto-Fahrten zu allen Verbrauchern laufen automatisch zusätzlich.' : BUILDING_DEFS[this.tool as BuildingType].description}</p>
-      ${(() => {
-        const routes = manualRoutes(c);
-        if (!routes.length) return '<p>Keine manuellen Routen. Werkzeug „Logistikroute“: Quelle → Ziel klicken.</p>';
-        const label = (id: number): string => {
-          const b = c.buildings.find((bb) => bb.id === id);
-          return b ? `${BUILDING_DEFS[b.type].labelDe} (${b.x},${b.y})` : `Gebäude #${id} (abgerissen)`;
-        };
-        return `<h3>Logistikrouten (manuell)</h3>${routes.map((r) => `<div class="legend"><span class="sw" style="background:#38bdf8"></span>${label(r.fromId)} → ${label(r.toId)} <button data-remove-route="${r.id}">Entfernen</button></div>`).join('')}`;
-      })()}
-      <div class="row">
-        <button id="btn-tick" class="primary">▶ Nächster Tag</button>
-        <button id="btn-auto">${this.autoplay ? '⏸ Auto aus' : 'Auto an'}</button>
+      <div class="box">
+        <h3>Spielgeschwindigkeit</h3>
+        <div class="row speedrow">
+          <button data-speed="0" class="${this.speedLevel === 0 ? 'active' : ''}">Pause</button>
+          <button data-speed="1" class="${this.speedLevel === 1 ? 'active' : ''}">×1</button>
+          <button data-speed="2" class="${this.speedLevel === 2 ? 'active' : ''}">×2</button>
+          <button data-speed="3" class="${this.speedLevel === 3 ? 'active' : ''}">×3</button>
+          <button id="btn-tick" class="primary">▶ Nächster Tag</button>
+        </div>
+        <p id="colony-msg">${this.colonyMsg}</p>
       </div>
-      <p id="colony-msg">${this.colonyMsg}</p>
+      <div class="box">
+        <h3>Kontext</h3>
+        <div id="context-info"><p>Zeige mit der Maus auf ein Gebäude — hier erscheinen kontextbezogene Optionen (z. B. Routing am Logistikzentrum).</p></div>
+        <div id="routes-list">${(() => {
+          const routes = manualRoutes(c);
+          if (!routes.length) return '<p>Keine manuellen Routen. Werkzeug „Logistikroute“: Quelle → Ziel klicken.</p>';
+          const label = (id: number): string => {
+            const b = c.buildings.find((bb) => bb.id === id);
+            return b ? `${BUILDING_DEFS[b.type].labelDe} (${b.x},${b.y})` : `Gebäude #${id} (abgerissen)`;
+          };
+          return `<h3 style="margin-top:8px">Logistikrouten (manuell)</h3>${routes.map((r) => `<div class="legend"><span class="sw" style="background:#38bdf8"></span>${label(r.fromId)} → ${label(r.toId)} <button data-remove-route="${r.id}">Entfernen</button></div>`).join('')}`;
+        })()}</div>
+      </div>
       <h3>So funktioniert die Kolonie</h3>
       <p>1) Kraftwerk bauen (Energie). 2) Mine auf Zelle mit Erz ≥ 40 (Rhombus-Marker / Zellinfo). 3) **Straßen ziehen**: Warenaustausch braucht Verbindungen — Mine fördert nur angebunden, Fabrik produziert nur mit erreichbarer Mine im selben Netz (plus Energieüberschuss), Bevölkerung wächst nur in angebundenen Wohnhäusern. Gebäude ohne Verbindung zeigen ⚠. Ziehen mit „Straße“ malt die Zellen (1 Erz/Zelle). 4) **Tor bauen**: Straße bis an den Kartenrand führen — dann tauschen Tor-Kolonien Erz/Güter im Versorgungsnetz. Weitere Kolonien per Landung an anderen Tiles gründen (bleiben erhalten). Start-Erz/-Güter: 120/60.</p>`;
     document.querySelectorAll<HTMLButtonElement>('[data-switch-colony]').forEach((btn) => {
@@ -995,17 +1082,12 @@ class App {
       });
     });
     el<HTMLButtonElement>('btn-tick').addEventListener('click', () => this.doTick());
-    el<HTMLButtonElement>('btn-auto').addEventListener('click', () => this.toggleAutoplay());
+    document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setSpeed(Number(btn.dataset.speed)));
+    });
     this.bindZoomButtons();
     this.bindLevelButtons();
-    for (const id of ['exportOre', 'exportGoods', 'importOre', 'importGoods'] as const) {
-      const box = document.getElementById(`route-${id}`) as HTMLInputElement | null;
-      box?.addEventListener('change', () => {
-        const colony = activeColony(this.state)?.colony;
-        if (!colony) return;
-        routingOf(colony)[id] = box.checked;
-      });
-    }
+    this.renderContextBox();
     el<HTMLInputElement>('chk-resources').addEventListener('change', (ev) => {
       this.showResourceOverlay = (ev.target as HTMLInputElement).checked;
       this.draw();

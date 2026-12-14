@@ -67,6 +67,23 @@ button.primary { background: #7a4a12; border-color: var(--accent); font-weight: 
   width: 330px; flex-shrink: 0; background: var(--panel);
   border-left: 1px solid var(--border); padding: 14px; overflow-y: auto;
 }
+#leftpanel {
+  width: 240px; flex-shrink: 0; background: var(--panel);
+  border-right: 1px solid var(--border); padding: 14px; overflow-y: auto;
+}
+#leftpanel h2 { margin: 4px 0 10px; font-size: 17px; color: var(--accent2); }
+#leftpanel h3 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+#leftpanel p { line-height: 1.45; color: var(--muted); }
+#colony-select {
+  background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 8px; font-size: 13px;
+}
+.box {
+  border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 12px 0;
+  background: var(--panel2);
+}
+.box h3 { margin-top: 2px; }
+.speedrow button.active { background: #23406e; border-color: var(--accent); }
 #sidepanel h2 { margin: 4px 0 10px; font-size: 17px; color: var(--accent2); }
 #sidepanel h3 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
 #sidepanel p { line-height: 1.45; color: var(--muted); }

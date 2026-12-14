@@ -66,6 +66,16 @@ Durchfluss von/zu Fluss-Nachbartiles), Seen als Teich um die Tile-Mitte
 (relatives See-Level + Radius) bzw. Ufer-Ellipse bei See-Nachbarn, Ozean
 über Höhen-Schwelle plus Uferstreifen bei Ozean-Nachbarn (`localMap.ts`).
 
+**GUI der Kolonieansicht** (nach Skizze): links das **Baumenu** (alle
+Gebäudetypen mit Kosten/Grundfläche, darunter Werkzeuge
+Straße/Logistikroute/Abriss + Ressourcen-Overlay), rechts Boxen
+**Karte** (Zoom + Ebenen durchschalten), **Zelle** (Boden/Ressourcen/
+Gebäude zur Mausposition), **Spielgeschwindigkeit** (Pause/×1/×2/×3
++ Nächster Tag) und **Kontext** (erscheint kontextbezogen — am
+Logistikzentrum dessen Routing-Schalter für Export/Import).
+Oben in der Kopfleiste steht bei mehreren Kolonien ein
+**Kolonie-Pulldown** zum Auswählen der jeweiligen Kolonie.
+
 Die Kopfzeile zeigt je Ressource Bestand **und Tagesbilanz**
 („Erz 97+4“, grün +, rot −, inkl. Handels-Vorschau des
 Versorgungsnetzes). Auch im Kolonie-Panel als „Tagesbilanz
