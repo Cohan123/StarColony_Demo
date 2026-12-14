@@ -25,6 +25,8 @@ export interface ColonyViewState {
   showResourceOverlay: boolean;
   /** Zeit in Sekunden für Fahrzeug-Animation. */
   timeSec: number;
+  /** Gewählte Quell-Gebäudezelle beim manuellen Routen-Anlegen (Highlight). */
+  routeSource: { x: number; y: number } | null;
 }
 
 /**
@@ -182,6 +184,23 @@ export class ColonyView {
       drawFogCell(ctx, t, px, py, this.cell, local.parentTileIndex);
     }
 
+    // Routen-Quelle markieren (beim manuellen Anlegen gewählt, dann Ziel klicken).
+    if (colony && state.routeSource) {
+      const sb = buildingAtCell(colony, state.routeSource.x, state.routeSource.y);
+      if (sb) {
+        const def = BUILDING_DEFS[sb.type];
+        const gx = this.offX + sb.x * this.cell, gy = this.offY + sb.y * this.cell;
+        ctx.strokeStyle = '#f9a825';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(gx - 2, gy - 2, def.footprintW * this.cell + 4, def.footprintH * this.cell + 4);
+        ctx.lineWidth = 1;
+        ctx.font = `bold ${Math.max(10, this.cell * 0.9)}px sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#f9a825';
+        ctx.fillText('Quelle → Ziel klicken', gx, gy - 4);
+      }
+    }
+
     // Geisterbild unter dem Cursor: Straßen-Einzelzelle bzw. Bau-Grundfläche.
     if (colony && state.hoverCell && state.selectedTool === 'ROAD') {
       const hx = state.hoverCell.x, hy = state.hoverCell.y;
@@ -260,7 +279,7 @@ export class ColonyView {
     ctx: CanvasRenderingContext2D, local: LocalMap, colony: ColonyState, timeSec: number,
   ): void {
     if (this.cell < 3) return;
-    const key = `${colony.buildings.map((b) => `${b.id}:${b.type}@${b.x},${b.y}`).join('|')}#${(colony.roads ?? []).map((r) => `${r.x},${r.y}`).sort().join('|')}`;
+    const key = `${colony.buildings.map((b) => `${b.id}:${b.type}@${b.x},${b.y}`).join('|')}#${(colony.roads ?? []).map((r) => `${r.x},${r.y}`).sort().join('|')}#${(colony.manualRoutes ?? []).map((r) => `${r.fromId}>${r.toId}`).join('|')}`;
     if (!this.tripsCache || this.tripsCache.key !== key) {
       this.tripsCache = { key, trips: localTrips(colony, local) };
     }
@@ -327,7 +346,7 @@ function drawTruck(
   ctx: CanvasRenderingContext2D, x: number, y: number, dx: number, dy: number,
   cell: number, cargoColor: string, loaded: boolean,
 ): void {
-  const len = cell * 1.5, wid = cell * 0.62;
+  const len = cell * 1.3, wid = cell * 0.55;
   ctx.fillStyle = 'rgba(0,0,0,0.3)';
   ctx.beginPath();
   ctx.ellipse(x + cell * 0.08, y + cell * 0.14, len * 0.45, wid * 0.42, Math.atan2(dy, dx), 0, Math.PI * 2);

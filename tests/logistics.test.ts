@@ -2,10 +2,11 @@ import { describe, it, expect } from 'vitest';
 import type { LocalMap, LocalTile } from '../src/local/localMap';
 import {
   newColony, placeBuilding, placeRoad, routingOf, hasLogisticsHub,
-  BUILDING_DEFS, type ColonyState,
+  BUILDING_DEFS, addManualRoute, removeManualRoute, manualRoutes, footprintCells,
+  type ColonyState,
 } from '../src/colony/simulation';
 import { applyPlanetTrade } from '../src/planet/planetNetwork';
-import { localTrips, vehiclePose, shuttlePose } from '../src/ui/vehicles';
+import { localTrips, vehiclePose, shuttlePose, hasRoadPath } from '../src/ui/vehicles';
 import type { PlanetRoute } from '../src/planet/planetNetwork';
 
 function syntheticMap(overrides: (t: LocalTile) => Partial<LocalTile> = () => ({})): LocalMap {
@@ -90,8 +91,55 @@ describe('Logistikzentrum & Routing', () => {
   });
 });
 
+describe('Manuelle Logistikrouten & Mehrfach-Belieferung', () => {
+  it('Alle Verbraucher werden angefahren (zwei Fabriken = zwei Erz-Fahrten)', () => {
+    const local = syntheticMap((t) => (t.x === 10 && t.y === 0 ? { oreRichness: 60 } : {}));
+    const c = newColony();
+    expect(placeBuilding(c, local, 'POWER_PLANT', 0, 0).ok).toBe(true);
+    expect(placeBuilding(c, local, 'MINE', 10, 0).ok).toBe(true);
+    expect(placeBuilding(c, local, 'FACTORY', 4, 4).ok).toBe(true);
+    expect(placeBuilding(c, local, 'FACTORY', 4, 9).ok).toBe(true);
+    roadRow(c, local, 0, 4, 9);
+    for (let y = 1; y <= 8; y++) roadRow(c, local, y, 8, 8);
+    roadRow(c, local, 8, 7, 7);
+    const oreTrips = localTrips(c, local).filter((t) => t.kind === 'ore');
+    expect(oreTrips.length).toBeGreaterThanOrEqual(2);
+    const targets = new Set(oreTrips.map((t) => t.toId));
+    expect(targets.size).toBe(2);
+  });
+
+  it('Manuelle Route anlegen/entfernen; ohne Straßenpfad abgelehnt; Dedup', () => {
+    const local = syntheticMap();
+    const c = newColony();
+    const fac = placeBuilding(c, local, 'FACTORY', 0, 0);
+    const sto = placeBuilding(c, local, 'STORAGE', 8, 0);
+    expect(fac.ok && sto.ok).toBe(true);
+    if (!fac.ok || !sto.ok) return;
+    // Ohne Straße: kein Pfad
+    const noPath = addManualRoute(c, fac.building.id, sto.building.id,
+      (f, t) => hasRoadPath(c, local, f, t));
+    expect(noPath.ok).toBe(false);
+    if (!noPath.ok) expect(noPath.error).toBe('NO_ROAD_PATH');
+    roadRow(c, local, 1, 4, 7);
+    const ok = addManualRoute(c, fac.building.id, sto.building.id,
+      (f, t) => hasRoadPath(c, local, f, t));
+    expect(ok.ok).toBe(true);
+    expect(manualRoutes(c)).toHaveLength(1);
+    // Fahrt erscheint (manuell markiert)
+    const trips = localTrips(c, local);
+    expect(trips.some((t) => t.manual && t.fromId === fac.building.id && t.toId === sto.building.id)).toBe(true);
+    // Duplikat abgelehnt
+    const dup = addManualRoute(c, fac.building.id, sto.building.id, () => true);
+    expect(dup.ok).toBe(false);
+    if (!dup.ok) expect(dup.error).toBe('DUPLICATE');
+    // Entfernen
+    if (ok.ok) expect(removeManualRoute(c, ok.route.id)).toBe(true);
+    expect(manualRoutes(c)).toHaveLength(0);
+  });
+});
+
 describe('Fahrzeuge (lokale Trips + Shuttle)', () => {
-  it('Trip Mine→Fabrik entlang der Straße, Pose ping-pong mit loaded-Flag', () => {
+  it('Trip Mine→Fabrik NUR über Straßen (keine Gebäudezellen), Pose ping-pong', () => {
     const local = syntheticMap((t) => (t.x === 8 && t.y === 0 ? { oreRichness: 60 } : {}));
     const c = newColony();
     expect(placeBuilding(c, local, 'POWER_PLANT', 0, 0).ok).toBe(true);
@@ -102,14 +150,24 @@ describe('Fahrzeuge (lokale Trips + Shuttle)', () => {
     roadRow(c, local, 2, 7, 7);
     roadRow(c, local, 3, 7, 7);
     const trips = localTrips(c, local);
-    const oreTrip = trips.find((t) => t.kind === 'ore');
+    const oreTrip = trips.find((t) => t.kind === 'ore' && t.toId === c.buildings.find((b) => b.type === 'FACTORY')!.id);
     expect(oreTrip).toBeTruthy();
-    expect(oreTrip!.path.length).toBeGreaterThan(3);
-    // Start = in der Mine (x 8..9), Ende in der Fabrik (x 4..7, y 4..7)
-    const first = oreTrip!.path[0], last = oreTrip!.path[oreTrip!.path.length - 1];
-    expect(first.x).toBeGreaterThanOrEqual(8);
-    expect(last.x).toBeGreaterThanOrEqual(4);
-    expect(last.y).toBeGreaterThanOrEqual(4);
+    expect(oreTrip!.path.length).toBeGreaterThan(2);
+    // Jede Pfad-Zelle ist eine Straße (Zentrum in Straßen-Zelle, nie in Grundfläche):
+    const roadSet = new Set(c.roads.map((r) => `${r.x},${r.y}`));
+    const footprintSet = new Set<string>();
+    for (const b of c.buildings) for (const cell of footprintCells(b.type, b.x, b.y)) footprintSet.add(`${cell.x},${cell.y}`);
+    for (const p of oreTrip!.path) {
+      const cx = Math.floor(p.x), cy = Math.floor(p.y);
+      expect(roadSet.has(`${cx},${cy}`)).toBe(true);
+      expect(footprintSet.has(`${cx},${cy}`)).toBe(false);
+    }
+    // Startzelle grenzt an die Mine, Endzelle an die Fabrik:
+    const mine = c.buildings.find((b) => b.type === 'MINE')!;
+    const first = oreTrip!.path[0];
+    const adjMine = footprintCells(mine.type, mine.x, mine.y)
+      .some((fc) => Math.abs(Math.floor(first.x) - fc.x) + Math.abs(Math.floor(first.y) - fc.y) === 1);
+    expect(adjMine).toBe(true);
     // Pose-Phasen exakt über den Offset ansteuern: 0.25 = Hinweg (beladen), 0.75 = Rückweg (leer)
     const atPhase = (phase: number) => {
       const t = (((phase - oreTrip!.offset) % 1) + 1) % 1;

@@ -89,9 +89,15 @@ je Ressource Export/Import ein-/ausschaltbar (`routing`-Flags) und
 die Versandkapazität verdoppelt (8 Erz / 6 Güter je Route);
 ohne Zentrum gelten Standard-Richtlinien in Basis-Kapazität.
 Optisch simulieren Fahrzeuge den Warenverkehr: lokal Trucks auf
-Straßen zwischen verbundenen Gebäuden (Mine→Fabrik ore, Fabrik→
-Wohnhaus goods, Hydroponik→Wohnhaus food), auf Routen Shuttles —
-alles deterministische Funktionen der Zeit (`src/ui/vehicles.ts`).
+Straßen zwischen verbundenen Gebäuden (Mine→Fabrik/Lager/Logistik
+ore, Fabrik→Wohnhaus/Lager goods, Hydroponik→Wohnhaus food) — **alle**
+Verbraucher im Straßen-Netz werden angefahren, Fahrzeuge fahren
+**ausschließlich auf Straßen** und erreichen Gebäude an deren
+Straßenkante (Andockzelle), nie durch Grundflächen. Zusätzlich lassen
+sich **manuelle Logistikrouten** anlegen (Werkzeug „Logistikroute“:
+Quelle → Ziel klicken; nur mit existierendem Straßenpfad, Liste +
+Entfernen im Panel). Auf Planetenrouten pendeln Shuttles — alles
+deterministische Funktionen der Zeit (`src/ui/vehicles.ts`).
 Routen-Status steht im Welt-Panel („Kolonien & Planetennetz“) und
 im Kolonie-Panel („Tor-Anschluss“).
 

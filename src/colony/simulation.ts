@@ -77,6 +77,12 @@ export interface RoadCell {
   y: number;
 }
 
+export interface ManualRoute {
+  id: number;
+  fromId: number;
+  toId: number;
+}
+
 export interface ColonyState {
   tick: number;
   ore: number;
@@ -95,6 +101,9 @@ export interface ColonyState {
   planetNetwork?: { connectedColonies: number; seed: number };
   /** Handels-Richtlinien (Logistikzentrum); Defaults s. DEFAULT_ROUTING. */
   routing?: RoutingPolicy;
+  /** Manuell angelegte Logistikrouten (Gebäude-IDs) — Fahrten zusätzlich zu Auto-Paaren. */
+  manualRoutes?: ManualRoute[];
+  nextRouteId?: number;
   nextBuildingId: number;
 }
 
@@ -104,7 +113,40 @@ export const ROAD_COST_ORE = 1;
 export const START_FOOD = 30;
 
 export function newColony(): ColonyState {
-  return { tick: 0, ore: 120, goods: 60, food: START_FOOD, population: 6, buildings: [], roads: [], nextBuildingId: 1 };
+  return { tick: 0, ore: 120, goods: 60, food: START_FOOD, population: 6, buildings: [], roads: [], manualRoutes: [], nextRouteId: 1, nextBuildingId: 1 };
+}
+
+export function manualRoutes(s: ColonyState): ManualRoute[] {
+  if (!Array.isArray(s.manualRoutes)) s.manualRoutes = [];
+  return s.manualRoutes;
+}
+
+export type RouteError = 'SAME_BUILDING' | 'NOT_FOUND' | 'DUPLICATE' | 'NO_ROAD_PATH';
+
+export function addManualRoute(
+  s: ColonyState, fromId: number, toId: number,
+  hasPath: (from: PlacedBuilding, to: PlacedBuilding) => boolean,
+): { ok: true; route: ManualRoute } | { ok: false; error: RouteError } {
+  const from = s.buildings.find((b) => b.id === fromId);
+  const to = s.buildings.find((b) => b.id === toId);
+  if (!from || !to) return { ok: false, error: 'NOT_FOUND' };
+  if (fromId === toId) return { ok: false, error: 'SAME_BUILDING' };
+  if (manualRoutes(s).some((r) => r.fromId === fromId && r.toId === toId)) {
+    return { ok: false, error: 'DUPLICATE' };
+  }
+  if (!hasPath(from, to)) return { ok: false, error: 'NO_ROAD_PATH' };
+  const route: ManualRoute = { id: s.nextRouteId ?? (s.nextRouteId = 1), fromId, toId };
+  s.nextRouteId = (s.nextRouteId ?? 1) + 1;
+  manualRoutes(s).push(route);
+  return { ok: true, route };
+}
+
+export function removeManualRoute(s: ColonyState, routeId: number): boolean {
+  const list = manualRoutes(s);
+  const idx = list.findIndex((r) => r.id === routeId);
+  if (idx < 0) return false;
+  list.splice(idx, 1);
+  return true;
 }
 
 /** Nahrung (migriert alte Spielstände ohne `food`-Feld auf den Startvorrat). */
@@ -301,6 +343,8 @@ export function removeBuilding(s: ColonyState, id: number): boolean {
   const idx = s.buildings.findIndex((b) => b.id === id);
   if (idx < 0) return false;
   s.buildings.splice(idx, 1);
+  // Manuelle Routen zu/von diesem Gebäude mit entfernen.
+  s.manualRoutes = manualRoutes(s).filter((r) => r.fromId !== id && r.toId !== id);
   return true;
 }
 

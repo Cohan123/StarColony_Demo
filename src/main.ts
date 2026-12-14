@@ -12,7 +12,8 @@ import {
   BUILDING_DEFS, placeBuilding, removeBuilding, tickColony,
   energyBalance, housingCapacity, buildingAtCell, footprintCells,
   placeRoad, removeRoad, roadAt, roadComponents, ROAD_COST_ORE,
-  dailyBalance, foodOf, routingOf, hasLogisticsHub, type BuildingType,
+  dailyBalance, foodOf, routingOf, hasLogisticsHub, addManualRoute, removeManualRoute, manualRoutes,
+  type BuildingType,
 } from './colony/simulation';
 import { SystemView } from './ui/systemView';
 import { WorldView } from './ui/worldView';
@@ -22,9 +23,10 @@ import { decorForCell, hash01, landscapeProfile, type DecorKind } from './ui/lan
 import { levelLabel, topLevelForTile } from './ui/zlevels';
 import { oreTierFor, ORE_TIER_LABELS_DE } from './ui/resources';
 import { refreshPlanetNetwork, planetRoutes, gateAnchors, applyPlanetTrade, type PlanetColony } from './planet/planetNetwork';
+import { hasRoadPath } from './ui/vehicles';
 
 type ViewName = 'system' | 'world' | 'colony';
-type Tool = BuildingType | 'ROAD' | 'DEMOLISH';
+type Tool = BuildingType | 'ROAD' | 'ROUTE' | 'DEMOLISH';
 
 const SAVE_KEY = 'starcolony-save-v1';
 
@@ -55,6 +57,8 @@ class App {
   private showSuitability = false;
   private showResourceOverlay = false;
   private tool: Tool = 'POWER_PLANT';
+  private routeSourceId: number | null = null;
+  private routeSourceCell: { x: number; y: number } | null = null;
   private hoverCell: { x: number; y: number } | null = null;
   private autoplay = false;
   private autoTimer: number | null = null;
@@ -372,7 +376,45 @@ class App {
         this.refresh();
         return;
       }
-      const btype = this.tool as BuildingType; // ROAD/DEMOLISH sind oben behandelt
+      if (this.tool === 'ROUTE') {
+        const local = this.state.local;
+        const colony = this.state.colony;
+        const clicked = buildingAtCell(colony, cell.x, cell.y);
+        if (!clicked) {
+          this.colonyMsg = 'Route: Klicke ein Gebäude als Quelle (oder Ziel).';
+          this.routeSourceId = null;
+          this.routeSourceCell = null;
+          this.refresh();
+          return;
+        }
+        if (this.routeSourceId === null) {
+          this.routeSourceId = clicked.id;
+          this.routeSourceCell = { x: clicked.x, y: clicked.y };
+          this.colonyMsg = `Route-Quelle: ${BUILDING_DEFS[clicked.type].labelDe} — jetzt Ziel-Gebäude klicken.`;
+          this.refresh();
+          return;
+        }
+        const fromId = this.routeSourceId;
+        const res = addManualRoute(colony, fromId, clicked.id,
+          (f, t) => hasRoadPath(colony, local, f, t));
+        this.routeSourceId = null;
+        this.routeSourceCell = null;
+        if (res.ok) {
+          const from = colony.buildings.find((b) => b.id === fromId);
+          this.colonyMsg = `Logistikroute angelegt: ${from ? BUILDING_DEFS[from.type].labelDe : '?'} → ${BUILDING_DEFS[clicked.type].labelDe}. Fahrzeuge fahren jetzt nur über Straßen.`;
+        } else {
+          const errTxt: Record<string, string> = {
+            SAME_BUILDING: 'Quelle und Ziel sind dasselbe Gebäude.',
+            NOT_FOUND: 'Gebäude nicht gefunden.',
+            DUPLICATE: 'Diese Route existiert bereits.',
+            NO_ROAD_PATH: 'Keine Straßenverbindung zwischen Quelle und Ziel — erst Straßen bauen (Fahrzeuge fahren nur auf Straßen).',
+          };
+          this.colonyMsg = `Route nicht angelegt: ${errTxt[res.error] ?? res.error}`;
+        }
+        this.refresh();
+        return;
+      }
+      const btype = this.tool as BuildingType; // ROAD/DEMOLISH/ROUTE sind oben behandelt
       {
         const def = BUILDING_DEFS[btype];
         const cells = footprintCells(btype, cell.x, cell.y);
@@ -599,7 +641,7 @@ class App {
     } else if (this.view === 'colony' && this.state.local) {
       this.colonyView.draw(this.ctx, this.state.local, this.state.colony ?? null, {
         hoverCell: this.hoverCell, selectedTool: this.tool, showResourceOverlay: this.showResourceOverlay,
-        timeSec: performance.now() / 1000,
+        timeSec: performance.now() / 1000, routeSource: this.routeSourceCell,
       });
     }
   }
@@ -850,6 +892,7 @@ class App {
         sub: `${BUILDING_DEFS[t].costOre} Erz · ${BUILDING_DEFS[t].costGoods} Güter · ${BUILDING_DEFS[t].footprintW}×${BUILDING_DEFS[t].footprintH}`,
       })),
       { id: 'ROAD', label: 'Straße', sub: `${ROAD_COST_ORE} Erz/Zelle · verbindet Gebäude` },
+      { id: 'ROUTE', label: 'Logistikroute', sub: 'Quelle → Ziel klicken (nur Straßen)' },
       { id: 'DEMOLISH', label: 'Abriss', sub: 'Gebäude/Straßen entfernen' },
     ];
     const colonySwitch = this.state.colonies.length > 1
@@ -911,7 +954,16 @@ class App {
       <div class="palette">
         ${tools.map((t) => `<button data-tool="${t.id}" class="${this.tool === t.id ? 'selected' : ''}">${t.label}<small>${t.sub}</small></button>`).join('')}
       </div>
-      <p id="tool-desc">${this.tool === 'DEMOLISH' ? 'Klicke ein Gebäude oder eine Straße zum Abreißen.' : this.tool === 'ROAD' ? `Ziehen malt Straßen (${ROAD_COST_ORE} Erz/Zelle). Nur verbundene Gebäude tauschen Waren aus: Minen fördern nur angebunden, Fabriken brauchen eine Mine im selben Netz, Wohnhäuser wachsen nur angebunden. ⚠ am Gebäude = nicht verbunden.` : BUILDING_DEFS[this.tool as BuildingType].description}</p>
+      <p id="tool-desc">${this.tool === 'DEMOLISH' ? 'Klicke ein Gebäude oder eine Straße zum Abreißen.' : this.tool === 'ROAD' ? `Ziehen malt Straßen (${ROAD_COST_ORE} Erz/Zelle). Nur verbundene Gebäude tauschen Waren aus: Minen fördern nur angebunden, Fabriken brauchen eine Mine im selben Netz, Wohnhäuser wachsen nur angebunden. ⚠ am Gebäude = nicht verbunden.` : this.tool === 'ROUTE' ? 'Manuelle Logistikroute: Quelle-Gebäude klicken, dann Ziel-Gebäude. Fahrzeuge fahren ausschließlich auf Straßen (Ziel = Straßenkante am Gebäude) — dafür muss ein Straßenpfad zwischen beiden existieren. Auto-Fahrten zu allen Verbrauchern laufen automatisch zusätzlich.' : BUILDING_DEFS[this.tool as BuildingType].description}</p>
+      ${(() => {
+        const routes = manualRoutes(c);
+        if (!routes.length) return '<p>Keine manuellen Routen. Werkzeug „Logistikroute“: Quelle → Ziel klicken.</p>';
+        const label = (id: number): string => {
+          const b = c.buildings.find((bb) => bb.id === id);
+          return b ? `${BUILDING_DEFS[b.type].labelDe} (${b.x},${b.y})` : `Gebäude #${id} (abgerissen)`;
+        };
+        return `<h3>Logistikrouten (manuell)</h3>${routes.map((r) => `<div class="legend"><span class="sw" style="background:#38bdf8"></span>${label(r.fromId)} → ${label(r.toId)} <button data-remove-route="${r.id}">Entfernen</button></div>`).join('')}`;
+      })()}
       <div class="row">
         <button id="btn-tick" class="primary">▶ Nächster Tag</button>
         <button id="btn-auto">${this.autoplay ? '⏸ Auto aus' : 'Auto an'}</button>
@@ -922,9 +974,22 @@ class App {
     document.querySelectorAll<HTMLButtonElement>('[data-switch-colony]').forEach((btn) => {
       btn.addEventListener('click', () => this.selectColony(Number(btn.dataset.switchColony)));
     });
+    document.querySelectorAll<HTMLButtonElement>('[data-remove-route]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const colony = activeColony(this.state)?.colony;
+        if (colony && removeManualRoute(colony, Number(btn.dataset.removeRoute))) {
+          this.colonyMsg = 'Logistikroute entfernt.';
+        }
+        this.refresh();
+      });
+    });
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.tool = btn.dataset.tool as Tool;
+        if (this.tool !== 'ROUTE') {
+          this.routeSourceId = null;
+          this.routeSourceCell = null;
+        }
         this.renderPanel();
         this.draw();
       });
