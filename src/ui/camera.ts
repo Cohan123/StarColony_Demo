@@ -8,6 +8,33 @@
  * wird über `zoomAt` cursorstabil: Der Rasterpunkt unter dem Cursor bleibt
  * unter dem Cursor. `panBy` ist in Canvas-Pixeln.
  */
+/** Schwenk-Schritt in Canvas-Pixeln je Pfeiltaste (~1/10 der Canvas-Größe, min. 24px). */
+export function arrowPanStep(canvasW: number, canvasH: number): { dx: number; dy: number } {
+  return { dx: Math.max(24, canvasW / 10), dy: Math.max(24, canvasH / 10) };
+}
+
+/** Pfeiltaste -> Schwenk-Delta (Canvas-Pixel) oder null, wenn keine Pfeiltaste. */
+export function arrowPanDelta(
+  key: string, canvasW: number, canvasH: number,
+): { dx: number; dy: number } | null {
+  const s = arrowPanStep(canvasW, canvasH);
+  switch (key) {
+    case 'ArrowLeft': return { dx: -s.dx, dy: 0 };
+    case 'ArrowRight': return { dx: s.dx, dy: 0 };
+    case 'ArrowUp': return { dx: 0, dy: -s.dy };
+    case 'ArrowDown': return { dx: 0, dy: s.dy };
+    default: return null;
+  }
+}
+
+/** Spielgeschwindigkeit: Stufe 0..3 -> Tick-Intervall in ms (0 = Pause). */
+export const SPEED_INTERVALS_MS: readonly number[] = [0, 1000, 500, 250];
+
+export function speedIntervalMs(level: number): number {
+  const i = Math.min(3, Math.max(0, Math.round(level)));
+  return SPEED_INTERVALS_MS[i];
+}
+
 export class GridCamera {
   zoom = 1;
   private camX = 0;

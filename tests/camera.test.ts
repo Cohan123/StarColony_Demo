@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { GridCamera } from '../src/ui/camera';
+import { GridCamera, arrowPanDelta, arrowPanStep, speedIntervalMs } from '../src/ui/camera';
 
 describe('GridCamera (Zoom/Schwenk)', () => {
   it('Zoom 1 = Fit ins Canvas mit 24px-Rand', () => {
@@ -52,6 +52,27 @@ describe('GridCamera (Zoom/Schwenk)', () => {
     cam.panBy(-100, 100);
     const c = cam.setGrid('w', 960, 640, 48, 48);
     expect(c.offX).toBeCloseTo(b.offX - 100, 6);
+  });
+
+  it('Pfeiltasten-Schwenk: Schritt ~1/10 Canvas, Richtungen korrekt, Fremdtasten null', () => {
+    expect(arrowPanStep(960, 640)).toEqual({ dx: 96, dy: 64 });
+    expect(arrowPanDelta('ArrowRight', 960, 640)).toEqual({ dx: 96, dy: 0 });
+    expect(arrowPanDelta('ArrowLeft', 960, 640)).toEqual({ dx: -96, dy: 0 });
+    expect(arrowPanDelta('ArrowDown', 960, 640)).toEqual({ dx: 0, dy: 64 });
+    expect(arrowPanDelta('ArrowUp', 960, 640)).toEqual({ dx: 0, dy: -64 });
+    expect(arrowPanDelta('a', 960, 640)).toBeNull();
+    expect(arrowPanDelta('Escape', 960, 640)).toBeNull();
+    // Mindestschritt bei winzigem Canvas
+    expect(arrowPanStep(100, 100)).toEqual({ dx: 24, dy: 24 });
+  });
+
+  it('Spielgeschwindigkeit: Stufen 0..3 -> Intervalle 0/1000/500/250 (geklammert)', () => {
+    expect(speedIntervalMs(0)).toBe(0);
+    expect(speedIntervalMs(1)).toBe(1000);
+    expect(speedIntervalMs(2)).toBe(500);
+    expect(speedIntervalMs(3)).toBe(250);
+    expect(speedIntervalMs(99)).toBe(250);
+    expect(speedIntervalMs(-5)).toBe(0);
   });
 
   it('Grid-Wechsel (neues Objekt) setzt Zoom zurück, gleiches Objekt behält ihn', () => {

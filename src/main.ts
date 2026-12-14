@@ -21,6 +21,7 @@ import { ColonyView } from './ui/colonyView';
 import { loadTilesets } from './ui/tileset';
 import { decorForCell, hash01, landscapeProfile, type DecorKind } from './ui/landscape';
 import { levelLabel, topLevelForTile } from './ui/zlevels';
+import { arrowPanDelta, speedIntervalMs } from './ui/camera';
 import { oreTierFor, ORE_TIER_LABELS_DE } from './ui/resources';
 import { refreshPlanetNetwork, planetRoutes, gateAnchors, applyPlanetTrade, type PlanetColony } from './planet/planetNetwork';
 import { hasRoadPath } from './ui/vehicles';
@@ -293,7 +294,41 @@ class App {
 
   private onKeyDown(ev: KeyboardEvent): void {
     const target = ev.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+    // ESC: Auswahl abbrechen (Routen-Quelle, dann Platzier-Werkzeug zurücksetzen)
+    if (ev.key === 'Escape') {
+      if (this.view === 'colony') {
+        if (this.routeSourceId !== null) {
+          this.routeSourceId = null;
+          this.routeSourceCell = null;
+          this.colonyMsg = 'Routen-Auswahl abgebrochen.';
+        } else if (this.tool !== 'POWER_PLANT') {
+          this.tool = 'POWER_PLANT';
+          this.colonyMsg = 'Platzier-Auswahl abgewählt (Kraftwerk).';
+        } else {
+          this.colonyMsg = 'Nichts abzuwählen.';
+        }
+        this.refresh();
+      } else if (this.view === 'world') {
+        this.selectedTile = null;
+        this.hoverTile = null;
+        this.draw();
+        this.renderPanel();
+      }
+      return;
+    }
+    // Pfeiltasten: Kamera über die Karte schwenken (Welt + Kolonie)
+    const pan = arrowPanDelta(ev.key, this.canvas.width, this.canvas.height);
+    if (pan) {
+      const cam = this.activeCamera();
+      if (cam) {
+        ev.preventDefault();
+        cam.panBy(pan.dx, pan.dy);
+        this.draw();
+        this.updateHoverInfo();
+      }
+      return;
+    }
     if (ev.key === '+' || ev.key === '=') this.zoomAtCenter(1.3);
     else if (ev.key === '-') this.zoomAtCenter(1 / 1.3);
     else if (ev.key === '0') this.resetZoom();
@@ -600,10 +635,8 @@ class App {
     this.speedLevel = Math.min(3, Math.max(0, Math.round(level)));
     if (this.autoTimer !== null) { clearInterval(this.autoTimer); this.autoTimer = null; }
     this.autoplay = this.speedLevel > 0;
-    if (this.speedLevel > 0) {
-      const ms = this.speedLevel === 1 ? 1000 : this.speedLevel === 2 ? 500 : 250;
-      this.autoTimer = window.setInterval(() => this.doTick(), ms);
-    }
+    const ms = speedIntervalMs(this.speedLevel);
+    if (ms > 0) this.autoTimer = window.setInterval(() => this.doTick(), ms);
     this.renderPanel();
   }
 
@@ -993,10 +1026,21 @@ class App {
       ${colonySwitch}
       <p>${this.state.colonies.length} Kolonie(n) auf dieser Welt · Tag-Tick läuft über alle; Handel nur zwischen Tor-Kolonien.</p>
       <div class="box">
+        <h3>Spielgeschwindigkeit</h3>
+        <div class="row speedrow">
+          <button data-speed="0" class="${this.speedLevel === 0 ? 'active' : ''}">Pause</button>
+          <button data-speed="1" class="${this.speedLevel === 1 ? 'active' : ''}">×1</button>
+          <button data-speed="2" class="${this.speedLevel === 2 ? 'active' : ''}">×2</button>
+          <button data-speed="3" class="${this.speedLevel === 3 ? 'active' : ''}">×3</button>
+          <button id="btn-tick" class="primary">▶ Nächster Tag</button>
+        </div>
+        <p id="colony-msg">${this.colonyMsg}</p>
+      </div>
+      <div class="box">
         <h3>Karte — Zoom & Ebenen</h3>
         <div class="row"><button id="btn-level-down">Ebene ↓</button><span id="level-readout">${levelLabel(this.colonyView.getLevel())}</span><button id="btn-level-up">Ebene ↑</button></div>
         <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
-        <p>Mausrad = Ebene blättern (−3…+5), Strg+Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen. Bauen nur auf der Oberflächen-Ebene der Zelle.</p>
+        <p>Mausrad = Ebene blättern (−3…+5), Strg+Mausrad = Zoom, Ziehen oder Pfeiltasten = Schwenken, Doppelklick = zurücksetzen, ESC = Auswahl abbrechen. Bauen nur auf der Oberflächen-Ebene der Zelle.</p>
       </div>
       <div class="kv">
         <span class="k">Erz / Güter</span><span class="v">${Math.floor(c.ore)} / ${Math.floor(c.goods)} (Lager ${storageCapText(c)})</span>
@@ -1031,17 +1075,6 @@ class App {
         <h3>Zelle</h3>
         <p>Informationen zu Boden, Ressourcen und Gebäuden — beim Zeigen mit der Maus auf ein Feld.</p>
         <div id="cell-info"><p>Zeige auf eine Zelle der Karte.</p></div>
-      </div>
-      <div class="box">
-        <h3>Spielgeschwindigkeit</h3>
-        <div class="row speedrow">
-          <button data-speed="0" class="${this.speedLevel === 0 ? 'active' : ''}">Pause</button>
-          <button data-speed="1" class="${this.speedLevel === 1 ? 'active' : ''}">×1</button>
-          <button data-speed="2" class="${this.speedLevel === 2 ? 'active' : ''}">×2</button>
-          <button data-speed="3" class="${this.speedLevel === 3 ? 'active' : ''}">×3</button>
-          <button id="btn-tick" class="primary">▶ Nächster Tag</button>
-        </div>
-        <p id="colony-msg">${this.colonyMsg}</p>
       </div>
       <div class="box">
         <h3>Kontext</h3>

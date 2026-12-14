@@ -71,7 +71,7 @@ Gebäudetypen mit Kosten/Grundfläche, darunter Werkzeuge
 Straße/Logistikroute/Abriss + Ressourcen-Overlay), rechts Boxen
 **Karte** (Zoom + Ebenen durchschalten), **Zelle** (Boden/Ressourcen/
 Gebäude zur Mausposition), **Spielgeschwindigkeit** (Pause/×1/×2/×3
-+ Nächster Tag) und **Kontext** (erscheint kontextbezogen — am
++ Nächster Tag, ganz oben über der Karten-Box) und **Kontext** (erscheint kontextbezogen — am
 Logistikzentrum dessen Routing-Schalter für Export/Import).
 Oben in der Kopfleiste steht bei mehreren Kolonien ein
 **Kolonie-Pulldown** zum Auswählen der jeweiligen Kolonie.
