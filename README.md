@@ -66,6 +66,11 @@ Durchfluss von/zu Fluss-Nachbartiles), Seen als Teich um die Tile-Mitte
 (relatives See-Level + Radius) bzw. Ufer-Ellipse bei See-Nachbarn, Ozean
 über Höhen-Schwelle plus Uferstreifen bei Ozean-Nachbarn (`localMap.ts`).
 
+Die Planet/Embark-Karte zeigt die gegründete Kolonie als Cyan-Symbol
+(Rhombus mit Kern; Flagge + „Kolonie“-Label bei Zellen ≥ 12 px) am
+Landeplatz-Tile, solange die Kolonie existiert. Im Panel steht dazu
+ein Hinweis (inkl. Warnung, dass erneutes Landen die Kolonie zurücksetzt).
+
 Welt- und Kolonieansicht sind zoom- und schwenkbar: Strg+Mausrad
 (cursorstabil), Ziehen, Buttons im Panel, `+`/`-`/`0`, Doppelklick =
 zurücksetzen. Gezoomte Weltkarten (Zellen ≥ 8 px) nutzen dann auch die

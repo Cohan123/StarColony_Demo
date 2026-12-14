@@ -8,6 +8,13 @@ export interface WorldViewState {
   selectedTile: number | null;
   hoverTile: number | null;
   showSuitability: boolean;
+  /** Tile der gegründeten Kolonie (Symbol auf der Karte) oder null. */
+  colonyTile: number | null;
+}
+
+/** Halbe Größe des Kolonie-Symbols in Canvas-Px: sichtbar auch bei 4px-Zellen, gedeckelt bei Zoom. */
+export function colonyMarkerRadius(cell: number): number {
+  return Math.min(16, Math.max(5, cell * 0.9));
 }
 
 /** DF-Embark-ähnliche Weltkarte: Biome, Flüsse, Vulkane, Peaks. Zoombar (Kamera). */
@@ -80,6 +87,57 @@ export class WorldView {
         ctx.beginPath();
         ctx.arc(this.offX + (x + 0.5) * this.cell, this.offY + (y + 0.5) * this.cell, Math.max(1, this.cell * 0.3), 0, Math.PI * 2);
         ctx.fill();
+      }
+    }
+
+    // Kolonie-Symbol am Landeplatz (Rhombus mit Kern; Flagge + Label bei
+    // ausreichender Zellgröße), unabhängig von Auswahl/Hover.
+    if (state.colonyTile !== null) {
+      const i = state.colonyTile;
+      const cx = this.offX + (i % w + 0.5) * this.cell;
+      const cy = this.offY + (Math.floor(i / w) + 0.5) * this.cell;
+      const r = colonyMarkerRadius(this.cell);
+      ctx.fillStyle = 'rgba(34,211,238,0.25)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r, cy); ctx.lineTo(cx, cy + r); ctx.lineTo(cx - r, cy);
+      ctx.closePath();
+      ctx.fillStyle = '#22d3ee';
+      ctx.fill();
+      ctx.strokeStyle = '#06202a';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - r * 0.45); ctx.lineTo(cx + r * 0.45, cy); ctx.lineTo(cx, cy + r * 0.45); ctx.lineTo(cx - r * 0.45, cy);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      if (r >= 9) {
+        // Flagge auf dem Rhombus
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - r * 0.8);
+        ctx.lineTo(cx, cy - r * 1.9);
+        ctx.stroke();
+        ctx.fillStyle = '#ffb454';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - r * 1.9);
+        ctx.lineTo(cx + r * 0.95, cy - r * 1.58);
+        ctx.lineTo(cx, cy - r * 1.26);
+        ctx.closePath();
+        ctx.fill();
+        ctx.lineWidth = 1;
+      }
+      if (this.cell >= 12) {
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillText('Kolonie', cx + r + 3, cy + 4 + 1);
+        ctx.fillStyle = '#a5f3fc';
+        ctx.fillText('Kolonie', cx + r + 3, cy + 4);
       }
     }
 

@@ -449,6 +449,7 @@ class App {
       if (this.world) {
         this.worldView.draw(this.ctx, this.world, {
           selectedTile: this.selectedTile, hoverTile: this.hoverTile, showSuitability: this.showSuitability,
+          colonyTile: this.state.colony ? this.state.landingTileIndex : null,
         });
       }
     } else if (this.view === 'colony' && this.state.local) {
@@ -579,6 +580,7 @@ class App {
     el<HTMLDivElement>('panel-content').innerHTML = `
       <h2>Planet ${this.state.system.planets[this.state.selectedPlanetId ?? 0]?.name ?? ''} — Landeplatz wählen</h2>
       <p>Wie das Embark-System: Fahre über die Karte, um Klima, Gelände und Ressourcen eines Tiles zu prüfen, klicke zur Auswahl. Grün = Eignung.</p>
+      ${this.state.colony && this.state.landingTileIndex !== null ? `<p>◈ Deine Kolonie steht an Tile (${this.state.landingTileIndex % w.fields.width}, ${Math.floor(this.state.landingTileIndex / w.fields.width)}) — Cyan-Symbol auf der Karte. Erneutes Landen an einem anderen Tile setzt die Kolonie zurück.</p>` : ''}
       <label><input id="chk-suit" type="checkbox" ${this.showSuitability ? 'checked' : ''} /> Eignungs-Overlay</label>
       <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
       <p>Mausrad oder Strg+Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
