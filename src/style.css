@@ -44,6 +44,10 @@ button.primary { background: #7a4a12; border-color: var(--accent); font-weight: 
 
 #resources { display: flex; gap: 14px; color: var(--muted); }
 #resources b { color: var(--text); }
+#resources .delta { font-size: 0.85em; font-weight: 600; margin-left: 2px; }
+#resources .delta.pos { color: #7ee081; }
+#resources .delta.neg { color: #ff8a7a; }
+#resources .delta.zero { color: var(--muted); opacity: 0.7; }
 .hidden { display: none !important; }
 .savebox { margin-left: auto; display: flex; gap: 6px; }
 

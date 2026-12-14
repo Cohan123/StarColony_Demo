@@ -66,6 +66,11 @@ Durchfluss von/zu Fluss-Nachbartiles), Seen als Teich um die Tile-Mitte
 (relatives See-Level + Radius) bzw. Ufer-Ellipse bei See-Nachbarn, Ozean
 über Höhen-Schwelle plus Uferstreifen bei Ozean-Nachbarn (`localMap.ts`).
 
+Die Kopfzeile zeigt je Ressource Bestand **und Tagesbilanz**
+(„Erz 97+4“, grün +, rot −, inkl. Handels-Vorschau des
+Versorgungsnetzes). Auch im Kolonie-Panel als „Tagesbilanz
+(ohne Handel)“.
+
 Mehrere Kolonien pro Welt sind **persistent**: Jede Landung an einem
 neuen Tile gründet eine eigene Kolonie (eigene lokale Karte + Zustand),
 Landung am selben Tile öffnet sie wieder — nichts wird überschrieben.
@@ -115,7 +120,8 @@ alle abbaubaren Zellen zusätzlich als helle Baken. Legende + Erz-Stufe
 in der Zellinfo (`src/ui/resources.ts`).
 
 Gebäude haben echte Grundflächen mit eigenem Tile-Motiv je Typ
-(Fabrik/Kraftwerk/Lager **4×4**, Mine **2×2**, Wohnhaus **1×1**;
+(Fabrik/Kraftwerk/Lager **4×4**, Mine **2×2**, Wohnhaus **1×1**,
+Hydroponik **3×2**;
 Klickzelle = Anker oben-links, alle Flächenzellen müssen Land +
 unbelegt sein, Mine-Anker braucht Erz ≥ 40 wie bisher). Motive (Top-Down-SciFi über der Grundfläche):
 Fabrik = Panel-Dachraster mit leuchtenden Oberlicht-Bändern,
@@ -124,7 +130,10 @@ Ringe, Glow-Kern, radiale Kühlfinnen, Leitung zur Kuppel, Solarfeld);
 Lager = Hallendach mit Lüfterboxen + Containerfeld mit Bay-Markierung
 und Fahrspur; Mine = Bohrplattform + Terrassen-Grube mit leuchtenden
 Adern, Förderband und Lorenwagen von oben; Wohnhaus = Kuppel-Habitat
-mit Ringfundament, Fensterpunkten und Schleuse. Beim Zeigen mit einem
+mit Ringfundament, Fensterpunkten und Schleuse; Hydroponik =
+Gewächshaus mit Pflanzrinnen, LED-Streifen und Wassertank (erzeugt
+6 Nahrung/Tag bei Straßenverbindung; Bevölkerung isst 1/Kopf/Tag —
+ohne Nahrung kein Wachstum, mit Hunger Rückgang). Beim Zeigen mit einem
 Bauwerkzeug erscheint ein Geisterbild der Grundfläche (grün =
 platzierbar, rot = belegt/Wasser/Ebene/Kosten). Abriss per Klick auf
 eine beliebige Zelle der Fläche. Kosten/Effekte pro Gebäude

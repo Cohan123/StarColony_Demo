@@ -219,7 +219,7 @@ export class ColonyView {
         const px = this.offX + b.x * this.cell, py = this.offY + b.y * this.cell;
         drawBuildingArt(ctx, b, px, py, this.cell);
       }
-      // Warn-Badge: Mine/Fabrik/Wohnhaus ohne Straßenverbindung arbeitet nicht.
+      // Warn-Badge: Mine/Fabrik/Wohnhaus/Hydroponik ohne Verbindung arbeitet nicht.
       // NACH den Gebäuden zeichnen, sonst malt die Gebäude-Grafik es zu.
       for (const b of colony.buildings) {
         if (b.type === 'POWER_PLANT' || b.type === 'STORAGE') continue;
@@ -503,6 +503,49 @@ function drawBuildingArt(ctx: CanvasRenderingContext2D, b: PlacedBuilding, px: n
       frect(ctx, X(0.42), Y(0.8), w * 0.16, h * 0.15, '#37474f');
       frect(ctx, X(0.45), Y(0.8), w * 0.1, h * 0.03, '#22d3ee');
       blob(ctx, X(0.5), Y(0.22), Math.max(1, w * 0.03), '#22d3ee'); // Antennen-Spitze
+      break;
+    }
+    case 'HYDROPONICS': {
+      // Top-Down Gewächshaus: Glasdach, zwei Pflanzrinnen mit LED-Zeilen,
+      // Wassertank-Rondell, Leitungen.
+      basePad(ctx, X(0.03), Y(0.03), w * 0.94, h * 0.94);
+      frect(ctx, X(0.08), Y(0.1), w * 0.62, h * 0.8, '#9fb8a4');
+      // zwei Rinnen (hellgrüne Becken) mit Pflanzen-Row
+      for (const ry of [0.18, 0.56]) {
+        frect(ctx, X(0.13), Y(ry), w * 0.52, h * 0.28, '#2e7d46');
+        frect(ctx, X(0.13), Y(ry), w * 0.52, h * 0.045, '#7cc47f');
+        for (let i = 0; i < 5; i++) {
+          blob(ctx, X(0.19 + i * 0.1), Y(ry + 0.15), w * 0.028, '#a5d6a7');
+          blob(ctx, X(0.24 + i * 0.1), Y(ry + 0.12), w * 0.02, '#c8e6c9');
+        }
+        // LED-Streifen (magenta) über der Rinne
+        frect(ctx, X(0.13), Y(ry - 0.03), w * 0.52, h * 0.025, '#e040fb');
+      }
+      // Glas-Sparren
+      ctx.strokeStyle = 'rgba(220,240,230,0.5)';
+      ctx.lineWidth = Math.max(1, w * 0.01);
+      ctx.beginPath();
+      for (const fx of [0.25, 0.42, 0.59]) {
+        ctx.moveTo(X(fx), Y(0.1)); ctx.lineTo(X(fx), Y(0.9));
+      }
+      ctx.moveTo(X(0.08), Y(0.5)); ctx.lineTo(X(0.7), Y(0.5));
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      // Wassertank (Rondell) rechts + Leitungen zu den Rinnen
+      blob(ctx, X(0.84), Y(0.3), w * 0.11, '#1565c0');
+      blob(ctx, X(0.84), Y(0.3), w * 0.07, '#42a5f5');
+      blob(ctx, X(0.81), Y(0.27), w * 0.025, '#bbdefb');
+      blob(ctx, X(0.84), Y(0.72), w * 0.08, '#37474f');
+      blob(ctx, X(0.84), Y(0.72), w * 0.045, '#546e7a');
+      ctx.strokeStyle = '#42a5f5';
+      ctx.lineWidth = Math.max(1, w * 0.014);
+      ctx.beginPath();
+      ctx.moveTo(X(0.78), Y(0.3)); ctx.lineTo(X(0.65), Y(0.32));
+      ctx.moveTo(X(0.78), Y(0.72)); ctx.lineTo(X(0.65), Y(0.7));
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      // Warnlichter an der Vorderkante
+      for (const fx of [0.16, 0.3, 0.44]) blob(ctx, X(fx), Y(0.93), Math.max(1, w * 0.016), '#f9a825');
       break;
     }
     case 'MINE': {

@@ -11,7 +11,8 @@ import { landingSuitability } from './local/localMap';
 import {
   BUILDING_DEFS, placeBuilding, removeBuilding, tickColony,
   energyBalance, housingCapacity, buildingAtCell, footprintCells,
-  placeRoad, removeRoad, roadAt, roadComponents, ROAD_COST_ORE, type BuildingType,
+  placeRoad, removeRoad, roadAt, roadComponents, ROAD_COST_ORE,
+  dailyBalance, foodOf, type BuildingType,
 } from './colony/simulation';
 import { SystemView } from './ui/systemView';
 import { WorldView } from './ui/worldView';
@@ -600,17 +601,50 @@ class App {
     el<HTMLDivElement>('resources').classList.toggle('hidden', !this.state.colony);
   }
 
+  /** Handels-Vorschau (Klon-Trick): Tages-Deltas für Erz/Güter der aktiven Kolonie. */
+  private tradePreview(activeIdx: number, tickDay: number): { ore: number; goods: number } {
+    const records = this.state.colonies;
+    if (records.length < 2) return { ore: 0, goods: 0 };
+    const clones = records.map((r) => ({ ...r.colony, buildings: [...r.colony.buildings], roads: [...(r.colony.roads ?? [])] }));
+    clones.forEach((cl) => { cl.planetNetwork = { ...(cl.planetNetwork ?? { connectedColonies: 0, seed: 0 }) }; });
+    // Netz-Status frisch setzen (wie refreshPlanetNetwork, aber auf Klonen)
+    const seed = this.world?.seeds.world ?? 0;
+    refreshPlanetNetwork(records.map((r, i) => ({ local: r.local, colony: clones[i] })), seed);
+    const res = applyPlanetTrade(clones, tickDay);
+    return {
+      ore: res.perColonyOre.get(activeIdx) ?? 0,
+      goods: res.perColonyGoods.get(activeIdx) ?? 0,
+    };
+  }
+
+  private fmtDelta(elId: string, delta: number): void {
+    const node = el<HTMLElement>(elId);
+    if (delta > 0) { node.textContent = `+${delta}`; node.className = 'delta pos'; }
+    else if (delta < 0) { node.textContent = `${delta}`; node.className = 'delta neg'; }
+    else { node.textContent = '±0'; node.className = 'delta zero'; }
+  }
+
   private updateResourceBar(): void {
     const c = this.state.colony;
-    if (!c) return;
+    if (!c || !this.state.local) return;
     const e = energyBalance(c);
     el('res-ore').textContent = String(Math.floor(c.ore));
     el('res-goods').textContent = String(Math.floor(c.goods));
+    const foodEl = document.getElementById('res-food');
+    if (foodEl) foodEl.textContent = String(Math.floor(foodOf(c)));
     el('res-energy').textContent = String(e.used);
     el('res-energycap').textContent = String(e.produced);
     el('res-pop').textContent = String(c.population);
     el('res-housing').textContent = String(housingCapacity(c));
     el('res-tick').textContent = String(c.tick);
+    // Tagesbilanzen (nächster Tick) inkl. Handels-Vorschau anzeigen: 97+4 / 97-2
+    const activeIdx = this.state.activeColonyIndex ?? 0;
+    const trade = this.tradePreview(activeIdx, c.tick + 1);
+    const bal = dailyBalance(c, this.state.local, trade.ore, trade.goods);
+    this.fmtDelta('res-ore-d', bal.ore);
+    this.fmtDelta('res-goods-d', bal.goods);
+    this.fmtDelta('res-food-d', bal.food);
+    this.fmtDelta('res-energy-d', bal.energy);
   }
 
   private setStatus(msg: string): void {
@@ -798,7 +832,7 @@ class App {
       lp.hasRiver && 'Fluss', lp.hasLake && 'See', lp.hasOcean && 'Ozean',
     ].filter(Boolean).join(', ') || '—';
     const tools: Array<{ id: Tool; label: string; sub: string }> = [
-      ...(['MINE', 'FACTORY', 'POWER_PLANT', 'STORAGE', 'HABITAT'] as BuildingType[]).map((t) => ({
+      ...(['MINE', 'FACTORY', 'POWER_PLANT', 'STORAGE', 'HABITAT', 'HYDROPONICS'] as BuildingType[]).map((t) => ({
         id: t as Tool,
         label: BUILDING_DEFS[t].labelDe,
         sub: `${BUILDING_DEFS[t].costOre} Erz · ${BUILDING_DEFS[t].costGoods} Güter · ${BUILDING_DEFS[t].footprintW}×${BUILDING_DEFS[t].footprintH}`,
@@ -815,10 +849,12 @@ class App {
       <p>${this.state.colonies.length} Kolonie(n) auf dieser Welt · Tag-Tick läuft über alle; Handel nur zwischen Tor-Kolonien.</p>
       <div class="kv">
         <span class="k">Erz / Güter</span><span class="v">${Math.floor(c.ore)} / ${Math.floor(c.goods)} (Lager ${storageCapText(c)})</span>
+        <span class="k">Nahrung</span><span class="v">${Math.floor(foodOf(c))} (Verbrauch ${c.population}/Tag)</span>
         <span class="k">Energie (Verbrauch/Produktion)</span><span class="v">${e.used} / ${e.produced} (${e.net >= 0 ? '+' : ''}${e.net})</span>
         <span class="k">Bevölkerung / Wohnraum</span><span class="v">${c.population} / ${housingCapacity(c)}</span>
         <span class="k">Gebäude</span><span class="v">${c.buildings.length}</span>
         <span class="k">Straßen</span><span class="v">${(c.roads ?? []).length} Zellen · ${roadComponents(c).connected.size}/${c.buildings.length} verbunden</span>
+        ${(() => { const bal = dailyBalance(c, this.state.local!, 0, 0); const f = (n: number) => n > 0 ? `+${n}` : `${n}`; return `<span class="k">Tagesbilanz (ohne Handel)</span><span class="v">Erz ${f(bal.ore)} · Güter ${f(bal.goods)} · Nahrung ${f(bal.food)} · Energie ${f(bal.energy)}</span>`; })()}
       </div>
       <h3>Landschaft</h3>
       <div class="kv">

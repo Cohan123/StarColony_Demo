@@ -1,12 +1,20 @@
 /**
  * Kolonie-Simulation (reine Logik, ohne UI).
- * Gebäude: Mine, Fabrik, Kraftwerk, Lager, Wohngebäude.
+ * Gebäude: Mine, Fabrik, Kraftwerk, Lager, Wohnhaus, Hydroponik.
  * Energie ist eine bilanzierte Größe pro Tick: Überschuss >= 0 nötig,
  * damit Fabriken produzieren. Minen fördern Erz abhängig vom Feld-Erzreichtum.
+ * Nahrung: Hydroponik erzeugt Nahrung, Bevölkerung isst 1/Tag; ohne Nahrung
+ * kein Wachstum (und Rückgang). `dailyBalance` projiziert die Tagessalden
+ * für die Kopfzeile (Erz/Güter/Nahrung/Energie) ohne Mutation.
  */
 import type { LocalMap } from '../local/localMap';
 
-export type BuildingType = 'MINE' | 'FACTORY' | 'POWER_PLANT' | 'STORAGE' | 'HABITAT';
+export type BuildingType = 'MINE' | 'FACTORY' | 'POWER_PLANT' | 'STORAGE' | 'HABITAT' | 'HYDROPONICS';
+
+/** Nahrung pro Hydroponik-Gebäude und Tag (bei Straßenverbindung). */
+export const HYDRO_FOOD_PER_DAY = 6;
+/** Nahrung pro Kolonist und Tag. */
+export const FOOD_PER_COLONIST = 1;
 
 export interface BuildingDef {
   type: BuildingType;
@@ -15,6 +23,8 @@ export interface BuildingDef {
   costGoods: number;
   energyUse: number;
   energyProduce: number;
+  /** Nahrungsertrag/Tag (nur Hydroponik > 0). */
+  foodProduce: number;
   storageBonus: number;
   housing: number;
   /** Grundfläche in Zellen (Breite × Höhe), Anker = Klickzelle oben-links. */
@@ -24,11 +34,12 @@ export interface BuildingDef {
 }
 
 export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
-  MINE: { type: 'MINE', labelDe: 'Mine', costOre: 10, costGoods: 5, energyUse: 2, energyProduce: 0, storageBonus: 0, housing: 0, footprintW: 2, footprintH: 2, description: 'Fördert Erz (2×2). Benötigt Ankerfeld mit Erzreichtum ≥ 40. Ertrag ∝ Reichtum des Ankerfelds.' },
-  FACTORY: { type: 'FACTORY', labelDe: 'Fabrik', costOre: 25, costGoods: 10, energyUse: 4, energyProduce: 0, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Verarbeitet 3 Erz → 2 Güter pro Tag (nur bei Energieüberschuss). Grundfläche 4×4.' },
-  POWER_PLANT: { type: 'POWER_PLANT', labelDe: 'Kraftwerk', costOre: 15, costGoods: 15, energyUse: 0, energyProduce: 12, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Erzeugt 12 Energie pro Tag. Grundfläche 4×4.' },
-  STORAGE: { type: 'STORAGE', labelDe: 'Lager', costOre: 8, costGoods: 2, energyUse: 0, energyProduce: 0, storageBonus: 200, housing: 0, footprintW: 4, footprintH: 4, description: '+200 Lagerkapazität für Erz und Güter. Grundfläche 4×4.' },
-  HABITAT: { type: 'HABITAT', labelDe: 'Wohnhaus', costOre: 12, costGoods: 8, energyUse: 1, energyProduce: 0, storageBonus: 0, housing: 10, footprintW: 1, footprintH: 1, description: 'Bietet 10 Kolonisten Wohnraum.' },
+  MINE: { type: 'MINE', labelDe: 'Mine', costOre: 10, costGoods: 5, energyUse: 2, energyProduce: 0, foodProduce: 0, storageBonus: 0, housing: 0, footprintW: 2, footprintH: 2, description: 'Fördert Erz (2×2). Benötigt Ankerfeld mit Erzreichtum ≥ 40. Ertrag ∝ Reichtum des Ankerfelds.' },
+  FACTORY: { type: 'FACTORY', labelDe: 'Fabrik', costOre: 25, costGoods: 10, energyUse: 4, energyProduce: 0, foodProduce: 0, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Verarbeitet 3 Erz → 2 Güter pro Tag (nur bei Energieüberschuss). Grundfläche 4×4.' },
+  POWER_PLANT: { type: 'POWER_PLANT', labelDe: 'Kraftwerk', costOre: 15, costGoods: 15, energyUse: 0, energyProduce: 12, foodProduce: 0, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Erzeugt 12 Energie pro Tag. Grundfläche 4×4.' },
+  STORAGE: { type: 'STORAGE', labelDe: 'Lager', costOre: 8, costGoods: 2, energyUse: 0, energyProduce: 0, foodProduce: 0, storageBonus: 200, housing: 0, footprintW: 4, footprintH: 4, description: '+200 Lagerkapazität für Erz und Güter. Grundfläche 4×4.' },
+  HABITAT: { type: 'HABITAT', labelDe: 'Wohnhaus', costOre: 12, costGoods: 8, energyUse: 1, energyProduce: 0, foodProduce: 0, storageBonus: 0, housing: 10, footprintW: 1, footprintH: 1, description: 'Bietet 10 Kolonisten Wohnraum.' },
+  HYDROPONICS: { type: 'HYDROPONICS', labelDe: 'Hydroponik', costOre: 18, costGoods: 8, energyUse: 2, energyProduce: 0, foodProduce: HYDRO_FOOD_PER_DAY, storageBonus: 0, housing: 0, footprintW: 3, footprintH: 2, description: `Erzeugt ${HYDRO_FOOD_PER_DAY} Nahrung/Tag (3×2 Gewächshaus, braucht Straßenverbindung). Bevölkerung isst 1 Nahrung/Tag.` },
 };
 
 export interface PlacedBuilding {
@@ -47,6 +58,8 @@ export interface ColonyState {
   tick: number;
   ore: number;
   goods: number;
+  /** Nahrung (Lager-Deckel wie Erz/Güter). Fehlt in alten Ständen → Startvorrat beim Migrieren. */
+  food: number;
   population: number;
   buildings: PlacedBuilding[];
   /** Straßen-Zellen (1×1, Kosten in `ROAD_COST_ORE`). Ältere Spielstände: Feld fehlt → wird per `roadList` migriert. */
@@ -63,8 +76,16 @@ export interface ColonyState {
 /** Kosten pro Straßen-Zelle (Erz). */
 export const ROAD_COST_ORE = 1;
 
+export const START_FOOD = 30;
+
 export function newColony(): ColonyState {
-  return { tick: 0, ore: 120, goods: 60, population: 6, buildings: [], roads: [], nextBuildingId: 1 };
+  return { tick: 0, ore: 120, goods: 60, food: START_FOOD, population: 6, buildings: [], roads: [], nextBuildingId: 1 };
+}
+
+/** Nahrung (migriert alte Spielstände ohne `food`-Feld auf den Startvorrat). */
+export function foodOf(s: ColonyState): number {
+  if (typeof s.food !== 'number') s.food = START_FOOD;
+  return s.food;
 }
 
 /** Deterministischer Tick-Hash für Handels-Ereignisse (kein Math.random). */
@@ -267,6 +288,8 @@ export interface TickReport {
   connectedBuildings: number;
   /** Güter aus interplanetarem Handel (Tor-Routen), 0 ohne Verbindung. */
   tradeGoods: number;
+  foodProduced: number;
+  foodEaten: number;
 }
 
 /** Ein Tag Simulationszeit. Mutiert den Zustand deterministisch. */
@@ -319,5 +342,84 @@ export function tickColony(s: ColonyState, local: LocalMap): TickReport {
 
   if (tradeGoods > 0) s.goods = Math.min(cap, s.goods + tradeGoods);
 
-  return { minedOre: mined, producedGoods: produced, populationDelta: popDelta, energyNet: net, connectedBuildings: connected.size, tradeGoods };
+  // Nahrung: Hydroponik (verbunden) erzeugt, Bevölkerung isst 1/Kopf/Tag.
+  // Ohne genug Nahrung: kein Wachstum und Rückgang um 1 (Hungern).
+  let foodProduced = 0;
+  for (const b of s.buildings) {
+    if (b.type !== 'HYDROPONICS' || !connected.has(b.id)) continue;
+    foodProduced += BUILDING_DEFS.HYDROPONICS.foodProduce;
+  }
+  s.food = Math.min(cap, Math.max(0, foodOf(s) + foodProduced));
+  const eaten = Math.min(s.food, s.population * FOOD_PER_COLONIST);
+  s.food -= eaten;
+  if (eaten < s.population * FOOD_PER_COLONIST && s.population > 0) {
+    s.population -= 1;
+    popDelta -= 1;
+  } else if (popDelta > 0 && s.food <= 0) {
+    // Wachstum nur, wenn nach dem Essen noch Nahrung übrig ist.
+    s.population -= 1;
+    s.goods += 1;
+    popDelta = 0;
+  }
+
+  return { minedOre: mined, producedGoods: produced, populationDelta: popDelta, energyNet: net, connectedBuildings: connected.size, tradeGoods, foodProduced, foodEaten: eaten };
+}
+
+export interface DailyBalance {
+  ore: number;
+  goods: number;
+  food: number;
+  energy: number;
+}
+
+/**
+ * Projizierte Tagessalden (nächster Tick, ohne Mutation) für die Kopfzeile:
+ * Erz/Güter/Nahrung/Energie als Delta zum Bestand. Handels-Deltas
+ * (`tradeOre`/`tradeGoods`) kommen vom Versorgungsnetz (Vorab-Schätzung
+ * in main.ts per Klon). Fabrik-Lauf wird sequentiell wie im Tick
+ * geschätzt (Erzbestand inkl. Förderung/Handel).
+ */
+export function dailyBalance(
+  s: ColonyState, local: LocalMap, tradeOre = 0, tradeGoodsDelta = 0,
+): DailyBalance {
+  const { connected, componentOf, components } = roadComponents(s);
+  const compHasMine = (buildingId: number): boolean => {
+    const members = components.get(componentOf.get(buildingId)!) ?? [];
+    return members.some((id) => s.buildings.find((b) => b.id === id)?.type === 'MINE');
+  };
+  let mined = 0;
+  for (const b of s.buildings) {
+    if (b.type !== 'MINE' || !connected.has(b.id)) continue;
+    mined += Math.max(1, Math.round(local.tiles[b.y * local.width + b.x].oreRichness / 25));
+  }
+  const { net } = energyBalance(s);
+  let orePool = s.ore + mined + tradeOre;
+  let factoryOre = 0, produced = 0;
+  if (net >= 0) {
+    for (const b of s.buildings) {
+      if (b.type !== 'FACTORY' || !connected.has(b.id) || !compHasMine(b.id)) continue;
+      if (orePool >= 3) { orePool -= 3; factoryOre += 3; produced += 2; }
+    }
+  }
+  const growthGoods = (
+    s.buildings.some((b) => b.type === 'HABITAT' && connected.has(b.id))
+    && s.population < housingCapacity(s) && s.goods + produced + tradeGoodsDelta >= 1
+      && foodOf(s) + connectedFood(s, connected) > s.population * FOOD_PER_COLONIST
+  ) ? 1 : 0;
+  const foodProd = connectedFood(s, connected);
+  const eaten = Math.min(foodOf(s) + foodProd, s.population * FOOD_PER_COLONIST);
+  return {
+    ore: mined + tradeOre - factoryOre,
+    goods: produced - growthGoods + tradeGoodsDelta,
+    food: foodProd - eaten,
+    energy: net,
+  };
+}
+
+function connectedFood(s: ColonyState, connected: Set<number>): number {
+  let total = 0;
+  for (const b of s.buildings) {
+    if (b.type === 'HYDROPONICS' && connected.has(b.id)) total += BUILDING_DEFS.HYDROPONICS.foodProduce;
+  }
+  return total;
 }
