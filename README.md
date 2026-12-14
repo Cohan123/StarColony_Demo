@@ -115,6 +115,18 @@ eine beliebige Zelle der Fläche. Kosten/Effekte pro Gebäude
 unverändert. (`src/colony/simulation.ts`, Zeichnung in
 `src/ui/colonyView.ts: drawBuildingArt`.)
 
+**Straßen** verbinden Gebäude für den Warenaustausch (Werkzeug
+„Straße“, Ziehen malt Zellen, 1 Erz/Zelle; Abriss per Abriss-Werkzeug
+auf der Zelle). Verbunden = über Straßen (und direkt berührende
+Grundflächen) erreichbar, 4-Nachbarschaft. Regeln pro Tag:
+Mine fördert nur angebunden; Fabrik produziert nur, wenn ihre
+Komponente eine Mine enthält **und** Energieüberschuss besteht;
+Bevölkerung wächst nur mit angebundenem Wohnhaus. Energie- und
+Lagerkapazität gelten global (kein Straßenbedarf). Unverbundene
+Mine/Fabrik/Wohnhaus zeigen ein ⚠-Badge an der Grundflächen-Ecke;
+Status (Straßen-Zellen, verbundene Gebäude) steht im Panel.
+(`roadComponents`/`placeRoad` in `src/colony/simulation.ts`.)
+
 Die Kolonieansicht ist zusätzlich eine Landschaft: Höhenrelief (Hillshade)
 und Deko (Nadel-/Laubbäume, Sträucher, Felsen, Erzkristalle, Kakteen,
 Schilf, Grasbüschel, Schneeverwehungen) folgen den Zellenfeldern des

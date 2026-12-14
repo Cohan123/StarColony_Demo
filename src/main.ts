@@ -10,7 +10,8 @@ import { BIOME_NAMES, serializeParams } from './worldgen/params';
 import { landingSuitability } from './local/localMap';
 import {
   BUILDING_DEFS, placeBuilding, removeBuilding, tickColony,
-  energyBalance, housingCapacity, buildingAtCell, footprintCells, type BuildingType,
+  energyBalance, housingCapacity, buildingAtCell, footprintCells,
+  placeRoad, removeRoad, roadAt, roadComponents, ROAD_COST_ORE, type BuildingType,
 } from './colony/simulation';
 import { SystemView } from './ui/systemView';
 import { WorldView } from './ui/worldView';
@@ -21,7 +22,7 @@ import { levelLabel, topLevelForTile } from './ui/zlevels';
 import { oreTierFor, ORE_TIER_LABELS_DE } from './ui/resources';
 
 type ViewName = 'system' | 'world' | 'colony';
-type Tool = BuildingType | 'DEMOLISH';
+type Tool = BuildingType | 'ROAD' | 'DEMOLISH';
 
 const SAVE_KEY = 'starcolony-save-v1';
 
@@ -189,8 +190,62 @@ class App {
     this.updateHoverInfo();
   }
 
+  // --- Straßen malen (Drag statt Schwenk, solange ROAD gewählt ist) ---
+  private roadDrag = false;
+  private lastRoadCell: { x: number; y: number } | null = null;
+  private roadPlacedCount = 0;
+  private roadFail: 'ore' | 'level' | null = null;
+
+  private tryPlaceRoadCell(cx: number, cy: number): void {
+    if (this.roadFail === 'ore' || !this.state.local || !this.state.colony) return;
+    const local = this.state.local;
+    if (cx < 0 || cy < 0 || cx >= local.width || cy >= local.height) return;
+    if (topLevelForTile(local.tiles[cy * local.width + cx]) !== this.colonyView.getLevel()) {
+      this.roadFail = this.roadFail ?? 'level';
+      return;
+    }
+    const res = placeRoad(this.state.colony, local, cx, cy);
+    if (res.ok) this.roadPlacedCount++;
+    else if (res.error === 'INSUFFICIENT_ORE') this.roadFail = 'ore';
+  }
+
+  private paintRoadTo(px: number, py: number): void {
+    if (!this.state.local) return;
+    const cell = this.colonyView.cellAt(px, py, this.state.local);
+    if (!cell) return;
+    if (!this.lastRoadCell) {
+      this.tryPlaceRoadCell(cell.x, cell.y);
+      this.lastRoadCell = cell;
+      return;
+    }
+    // Bresenham-Linie von der letzten zur aktuellen Zelle (lückenlos malen).
+    let { x, y } = this.lastRoadCell;
+    const dx = Math.abs(cell.x - x), dy = -Math.abs(cell.y - y);
+    const sx = x < cell.x ? 1 : -1, sy = y < cell.y ? 1 : -1;
+    let err = dx + dy;
+    for (;;) {
+      this.tryPlaceRoadCell(x, y);
+      if (x === cell.x && y === cell.y) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x += sx; }
+      if (e2 <= dx) { err += dx; y += sy; }
+    }
+    this.lastRoadCell = cell;
+  }
+
   private onMouseDown(ev: MouseEvent): void {
-    if (ev.button !== 0 || !this.activeCamera()) return;
+    if (ev.button !== 0) return;
+    if (this.tool === 'ROAD' && this.view === 'colony' && this.state.local && this.state.colony) {
+      const pos = this.canvasPos(ev);
+      this.roadDrag = true;
+      this.roadPlacedCount = 0;
+      this.roadFail = null;
+      this.lastRoadCell = null;
+      this.paintRoadTo(pos.x, pos.y);
+      this.draw();
+      return;
+    }
+    if (!this.activeCamera()) return;
     const pos = this.canvasPos(ev);
     this.panStart = pos;
     this.panLast = pos;
@@ -199,6 +254,18 @@ class App {
 
   private onMouseUp(ev: MouseEvent): void {
     if (ev.button !== 0) return;
+    if (this.roadDrag) {
+      this.roadDrag = false;
+      this.lastRoadCell = null;
+      this.suppressClick = true; // der folgende Click darf nichts bauen
+      if (this.roadFail === 'ore') this.colonyMsg = `Nicht genug Erz für weitere Straßen (${ROAD_COST_ORE} Erz/Zelle).`;
+      else if (this.roadFail === 'level') this.colonyMsg = 'Straßen nur auf der Oberflächen-Ebene der Zelle bauen (Mausrad = Ebene wechseln).';
+      else if (this.roadPlacedCount > 0) this.colonyMsg = `Straße gebaut: ${this.roadPlacedCount} Zelle(n) für ${this.roadPlacedCount * ROAD_COST_ORE} Erz.`;
+      this.roadPlacedCount = 0;
+      this.roadFail = null;
+      this.refresh();
+      return;
+    }
     if (this.panMoved) this.suppressClick = true;
     this.panStart = null;
     this.panLast = null;
@@ -220,6 +287,8 @@ class App {
 
   private onMouseMove(ev: MouseEvent): void {
     const { x, y } = this.canvasPos(ev);
+    // Straßen-Drag: Linie zur aktuellen Zelle malen (kein Schwenk aktiv).
+    if (this.roadDrag && this.view === 'colony') this.paintRoadTo(x, y);
     // Drag-Schwenk: ab 4 px Bewegung als Pan werten (Click wird unterdrückt).
     const cam = this.activeCamera();
     if (cam && this.panStart && this.panLast) {
@@ -266,7 +335,17 @@ class App {
       if (this.tool === 'DEMOLISH') {
         const b = buildingAtCell(this.state.colony, cell.x, cell.y);
         if (!b) {
-          this.colonyMsg = 'Kein Gebäude auf dieser Zelle.';
+          if (roadAt(this.state.colony, cell.x, cell.y)) {
+            const tileR = this.state.local.tiles[cell.y * this.state.local.width + cell.x];
+            if (topLevelForTile(tileR) !== this.colonyView.getLevel()) {
+              this.colonyMsg = 'Straßen nur auf ihrer Oberflächen-Ebene abreißen (Mausrad).';
+            } else {
+              removeRoad(this.state.colony, cell.x, cell.y);
+              this.colonyMsg = `Straße an (${cell.x}, ${cell.y}) abgerissen.`;
+            }
+          } else {
+            this.colonyMsg = 'Kein Gebäude auf dieser Zelle.';
+          }
           this.refresh();
           return;
         }
@@ -281,9 +360,10 @@ class App {
         this.refresh();
         return;
       }
+      const btype = this.tool as BuildingType; // ROAD/DEMOLISH sind oben behandelt
       {
-        const def = BUILDING_DEFS[this.tool];
-        const cells = footprintCells(this.tool, cell.x, cell.y);
+        const def = BUILDING_DEFS[btype];
+        const cells = footprintCells(btype, cell.x, cell.y);
         const bad = cells.find((c) => c.x < 0 || c.y < 0
           || c.x >= this.state.local!.width || c.y >= this.state.local!.height
           || topLevelForTile(this.state.local!.tiles[c.y * this.state.local!.width + c.x]) !== this.colonyView.getLevel());
@@ -297,9 +377,9 @@ class App {
           return;
         }
       }
-      const res = placeBuilding(this.state.colony, this.state.local, this.tool, cell.x, cell.y);
+      const res = placeBuilding(this.state.colony, this.state.local, btype, cell.x, cell.y);
       this.colonyMsg = res.ok
-        ? `${BUILDING_DEFS[this.tool].labelDe} gebaut (${BUILDING_DEFS[this.tool].footprintW}×${BUILDING_DEFS[this.tool].footprintH}).`
+        ? `${BUILDING_DEFS[btype].labelDe} gebaut (${BUILDING_DEFS[btype].footprintW}×${BUILDING_DEFS[btype].footprintH}).`
         : `Kann nicht bauen: ${this.placementErrorText(res.error)}`;
       this.refresh();
     }
@@ -410,7 +490,7 @@ class App {
   private doTick(): void {
     if (!this.state.local || !this.state.colony) return;
     const report = tickColony(this.state.colony, this.state.local);
-    this.colonyMsg = `Tag ${this.state.colony.tick}: +${report.minedOre} Erz, +${report.producedGoods} Güter, Energie ${report.energyNet >= 0 ? '+' : ''}${report.energyNet}.`;
+    this.colonyMsg = `Tag ${this.state.colony.tick}: +${report.minedOre} Erz, +${report.producedGoods} Güter, Energie ${report.energyNet >= 0 ? '+' : ''}${report.energyNet}, ${report.connectedBuildings} Gebäude verbunden.`;
     this.updateResourceBar();
     this.renderPanel();
   }
@@ -661,7 +741,8 @@ class App {
         label: BUILDING_DEFS[t].labelDe,
         sub: `${BUILDING_DEFS[t].costOre} Erz · ${BUILDING_DEFS[t].costGoods} Güter · ${BUILDING_DEFS[t].footprintW}×${BUILDING_DEFS[t].footprintH}`,
       })),
-      { id: 'DEMOLISH', label: 'Abriss', sub: 'Gebäude entfernen' },
+      { id: 'ROAD', label: 'Straße', sub: `${ROAD_COST_ORE} Erz/Zelle · verbindet Gebäude` },
+      { id: 'DEMOLISH', label: 'Abriss', sub: 'Gebäude/Straßen entfernen' },
     ];
     el<HTMLDivElement>('panel-content').innerHTML = `
       <h2>Kolonie — Tag ${c.tick}</h2>
@@ -670,6 +751,7 @@ class App {
         <span class="k">Energie (Verbrauch/Produktion)</span><span class="v">${e.used} / ${e.produced} (${e.net >= 0 ? '+' : ''}${e.net})</span>
         <span class="k">Bevölkerung / Wohnraum</span><span class="v">${c.population} / ${housingCapacity(c)}</span>
         <span class="k">Gebäude</span><span class="v">${c.buildings.length}</span>
+        <span class="k">Straßen</span><span class="v">${(c.roads ?? []).length} Zellen · ${roadComponents(c).connected.size}/${c.buildings.length} verbunden</span>
       </div>
       <h3>Landschaft</h3>
       <div class="kv">
@@ -698,14 +780,14 @@ class App {
       <div class="palette">
         ${tools.map((t) => `<button data-tool="${t.id}" class="${this.tool === t.id ? 'selected' : ''}">${t.label}<small>${t.sub}</small></button>`).join('')}
       </div>
-      <p id="tool-desc">${this.tool === 'DEMOLISH' ? 'Klicke ein Gebäude zum Abreißen.' : BUILDING_DEFS[this.tool as BuildingType].description}</p>
+      <p id="tool-desc">${this.tool === 'DEMOLISH' ? 'Klicke ein Gebäude oder eine Straße zum Abreißen.' : this.tool === 'ROAD' ? `Ziehen malt Straßen (${ROAD_COST_ORE} Erz/Zelle). Nur verbundene Gebäude tauschen Waren aus: Minen fördern nur angebunden, Fabriken brauchen eine Mine im selben Netz, Wohnhäuser wachsen nur angebunden. ⚠ am Gebäude = nicht verbunden.` : BUILDING_DEFS[this.tool as BuildingType].description}</p>
       <div class="row">
         <button id="btn-tick" class="primary">▶ Nächster Tag</button>
         <button id="btn-auto">${this.autoplay ? '⏸ Auto aus' : 'Auto an'}</button>
       </div>
       <p id="colony-msg">${this.colonyMsg}</p>
       <h3>So funktioniert die Kolonie</h3>
-      <p>1) Kraftwerk bauen (Energie). 2) Mine auf Zelle mit Erz ≥ 40 (dunkler Punkt / Zellinfo). 3) Fabrik wandelt Erz in Güter — nur bei Energieüberschuss. 4) Wohngebäude lassen Bevölkerung wachsen, wenn Güter vorhanden sind. Start-Erz/-Güter: 120/60.</p>`;
+      <p>1) Kraftwerk bauen (Energie). 2) Mine auf Zelle mit Erz ≥ 40 (Rhombus-Marker / Zellinfo). 3) **Straßen ziehen**: Warenaustausch braucht Verbindungen — Mine fördert nur angebunden, Fabrik produziert nur mit erreichbarer Mine im selben Netz (plus Energieüberschuss), Bevölkerung wächst nur in angebundenen Wohnhäusern. Gebäude ohne Verbindung zeigen ⚠. Ziehen mit „Straße“ malt die Zellen (1 Erz/Zelle). Start-Erz/-Güter: 120/60.</p>`;
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.tool = btn.dataset.tool as Tool;

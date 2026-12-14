@@ -1,7 +1,8 @@
 import { BIOME_COLORS } from '../worldgen/biomes';
 import type { LocalMap, LocalTile } from '../local/localMap';
 import {
-  BUILDING_DEFS, canPlaceBuilding, footprintCells,
+  BUILDING_DEFS, canPlaceBuilding, footprintCells, roadAt, roadComponents, roadList,
+  ROAD_COST_ORE, buildingAtCell,
   type BuildingType, type ColonyState, type PlacedBuilding,
 } from '../colony/simulation';
 import { drawTerrainTiles, stackForBiome, WATER_STACK } from './tileset';
@@ -66,6 +67,14 @@ export class ColonyView {
     const onSurface = (i: number): boolean => vis[i] === 'surface';
     // Oberfläche sichtbar (scharf) oder eine Ebene tiefer (neblig, Klippe).
     const showSurface = (i: number): boolean => vis[i] === 'surface' || vis[i] === 'fog';
+    const roadSet = new Set(colony ? roadList(colony).map((r) => `${r.x},${r.y}`) : []);
+    const footprintSet = new Set<string>();
+    if (colony) {
+      for (const b of colony.buildings) {
+        for (const c of footprintCells(b.type, b.x, b.y)) footprintSet.add(`${c.x},${c.y}`);
+      }
+    }
+    const connectedSet = colony ? roadComponents(colony).connected : new Set<number>();
 
     // 1) Basis je Zelle nach Lage zur Ansicht-Ebene:
     //    Oberfläche = Landschafts-Farbfläche, darunter = Gestein
@@ -94,6 +103,17 @@ export class ColonyView {
         : t.water !== 'NONE' ? WATER_STACK : stackForBiome(t.biome))),
     });
 
+    // Straßen (nur Oberfläche/Nebel): Asphalt mit Verbindungsstücken zu
+    // Nachbar-Straßen und angrenzenden Gebäude-Grundflächen.
+    if (colony && roadSet.size) {
+      for (let i = 0; i < local.tiles.length; i++) {
+        const t = local.tiles[i];
+        if (!showSurface(i) || !roadSet.has(`${t.x},${t.y}`)) continue;
+        const px = this.offX + t.x * this.cell, py = this.offY + t.y * this.cell;
+        drawRoadCell(ctx, t.x, t.y, px, py, this.cell, roadSet, footprintSet, local.parentTileIndex);
+      }
+    }
+
     // 2b) Höhenrelief: NW-Licht-Schattierung aus dem Elevationsgradienten der
     // lokalen Karte (die Felder stammen vom Landeplatz/`expandLandingTile`).
     for (let i = 0; i < local.tiles.length; i++) {
@@ -115,7 +135,7 @@ export class ColonyView {
         x >= 0 && y >= 0 && x < w && y < h && local.tiles[y * w + x].water !== 'NONE';
       for (let i = 0; i < local.tiles.length; i++) {
         const t = local.tiles[i];
-        if (t.water !== 'NONE' || !showSurface(i)) continue;
+        if (t.water !== 'NONE' || !showSurface(i) || roadSet.has(`${t.x},${t.y}`)) continue;
         const nearWater = isWater(t.x - 1, t.y) || isWater(t.x + 1, t.y)
           || isWater(t.x, t.y - 1) || isWater(t.x, t.y + 1)
           || isWater(t.x - 1, t.y - 1) || isWater(t.x + 1, t.y - 1)
@@ -131,7 +151,7 @@ export class ColonyView {
     // Unterirdisch zeigen die Gesteins-Details dieselben Stufen.
     for (let i = 0; i < local.tiles.length; i++) {
       const t = local.tiles[i];
-      if (!showSurface(i) || t.water !== 'NONE') continue;
+      if (!showSurface(i) || t.water !== 'NONE' || roadSet.has(`${t.x},${t.y}`)) continue;
       const tier = oreTierFor(t.oreRichness);
       if (tier === 'none') continue;
       const px = this.offX + t.x * this.cell, py = this.offY + t.y * this.cell;
@@ -149,8 +169,20 @@ export class ColonyView {
       drawFogCell(ctx, t, px, py, this.cell, local.parentTileIndex);
     }
 
-    // Geisterbild der Bau-Grundfläche unter dem Cursor (grün = platzierbar).
-    if (colony && state.hoverCell && state.selectedTool !== 'DEMOLISH') {
+    // Geisterbild unter dem Cursor: Straßen-Einzelzelle bzw. Bau-Grundfläche.
+    if (colony && state.hoverCell && state.selectedTool === 'ROAD') {
+      const hx = state.hoverCell.x, hy = state.hoverCell.y;
+      const t = local.tiles[hy * w + hx];
+      const valid = level === tops[hy * w + hx] && t.water === 'NONE'
+        && !buildingAtCell(colony, hx, hy) && !roadAt(colony, hx, hy) && colony.ore >= ROAD_COST_ORE;
+      const gx = this.offX + hx * this.cell, gy = this.offY + hy * this.cell;
+      ctx.fillStyle = valid ? 'rgba(124,252,154,0.22)' : 'rgba(255,90,90,0.22)';
+      ctx.fillRect(gx, gy, this.cell, this.cell);
+      ctx.strokeStyle = valid ? 'rgba(124,252,154,0.95)' : 'rgba(255,90,90,0.95)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gx + 1, gy + 1, this.cell - 2, this.cell - 2);
+      ctx.lineWidth = 1;
+    } else if (colony && state.hoverCell && state.selectedTool !== 'DEMOLISH') {
       const type = state.selectedTool as BuildingType;
       const def = BUILDING_DEFS[type];
       if (def) {
@@ -176,6 +208,18 @@ export class ColonyView {
         if (level !== tops[b.y * w + b.x]) continue;
         const px = this.offX + b.x * this.cell, py = this.offY + b.y * this.cell;
         drawBuildingArt(ctx, b, px, py, this.cell);
+      }
+      // Warn-Badge: Mine/Fabrik/Wohnhaus ohne Straßenverbindung arbeitet nicht.
+      // NACH den Gebäuden zeichnen, sonst malt die Gebäude-Grafik es zu.
+      for (const b of colony.buildings) {
+        if (b.type === 'POWER_PLANT' || b.type === 'STORAGE') continue;
+        if (level !== tops[b.y * w + b.x] || connectedSet.has(b.id)) continue;
+        const def = BUILDING_DEFS[b.type];
+        const bw = def.footprintW * this.cell;
+        const bx = this.offX + b.x * this.cell + bw;
+        const by = this.offY + b.y * this.cell;
+        const bs = Math.min(22, Math.max(10, this.cell * 1.15));
+        drawWarningBadge(ctx, bx - bs - 2, by + 2, bs);
       }
     }
 
@@ -498,6 +542,60 @@ function drawBuildingArt(ctx: CanvasRenderingContext2D, b: PlacedBuilding, px: n
       break;
     }
   }
+}
+
+/** Straßen-Zelle: Asphalt + Stücke zu angrenzenden Straßen/Gebäuden + Mittellinie. */
+function drawRoadCell(
+  ctx: CanvasRenderingContext2D, x: number, y: number, px: number, py: number, s: number,
+  roadSet: Set<string>, footprintSet: Set<string>, seed: number,
+): void {
+  const cx = px + s / 2, cy = py + s / 2;
+  frect(ctx, px, py, s, s, '#2b3138');
+  // Panel-Variation (Fuge/ dunkler Fleck je Zelle)
+  if (hash01(seed, x, y, 41) > 0.5) frect(ctx, px + s * 0.12, py + s * 0.12, s * 0.2, s * 0.12, '#23282f');
+  const stripW = s * 0.46;
+  const dirs: Array<{ dx: number; dy: number }> = [
+    { dx: 1, dy: 0 }, { dx: -1, dy: 0 }, { dx: 0, dy: 1 }, { dx: 0, dy: -1 },
+  ];
+  for (const { dx, dy } of dirs) {
+    const key = `${x + dx},${y + dy}`;
+    if (!roadSet.has(key) && !footprintSet.has(key)) continue;
+    // Verbindungsstück zur Mitte hin
+    if (dx === 1) frect(ctx, cx, cy - stripW / 2, s / 2, stripW, '#2b3138');
+    if (dx === -1) frect(ctx, px, cy - stripW / 2, s / 2, stripW, '#2b3138');
+    if (dy === 1) frect(ctx, cx - stripW / 2, cy, stripW, s / 2, '#2b3138');
+    if (dy === -1) frect(ctx, cx - stripW / 2, py, stripW, s / 2, '#2b3138');
+    // Mittellinien-Strich in diese Richtung
+    ctx.fillStyle = 'rgba(232,238,242,0.85)';
+    if (dx === 1) ctx.fillRect(cx + s * 0.08, cy - s * 0.035, s * 0.3, s * 0.07);
+    if (dx === -1) ctx.fillRect(px + s * 0.12, cy - s * 0.035, s * 0.3, s * 0.07);
+    if (dy === 1) ctx.fillRect(cx - s * 0.035, cy + s * 0.08, s * 0.07, s * 0.3);
+    if (dy === -1) ctx.fillRect(cx - s * 0.035, py + s * 0.12, s * 0.07, s * 0.3);
+  }
+  // Kantenlicht oben (subtile 3D-Kante)
+  frect(ctx, px, py, s, Math.max(1, s * 0.06), 'rgba(255,255,255,0.10)');
+}
+
+/** Warn-Dreieck für Gebäude ohne Straßenverbindung. */
+function drawWarningBadge(ctx: CanvasRenderingContext2D, x: number, y: number, s: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x + s / 2, y);
+  ctx.lineTo(x + s, y + s * 0.92);
+  ctx.lineTo(x, y + s * 0.92);
+  ctx.closePath();
+  ctx.fillStyle = '#f9a825';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  ctx.lineWidth = Math.max(1, s * 0.08);
+  ctx.stroke();
+  ctx.fillStyle = '#1c1402';
+  ctx.font = `bold ${Math.round(s * 0.62)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('!', x + s / 2, y + s * 0.62);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.lineWidth = 1;
 }
 
 // --- Ressourcen-Marker (Erz-Stufen, siehe resources.ts) ---

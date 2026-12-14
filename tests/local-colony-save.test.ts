@@ -3,7 +3,8 @@ import { generateWorld } from '../src/worldgen/generator';
 import { POCKET_REGION } from '../src/worldgen/params';
 import { expandLandingTile, landingSuitability, type LocalMap } from '../src/local/localMap';
 import {
-  newColony, placeBuilding, tickColony, energyBalance, BUILDING_DEFS,
+  newColony, placeBuilding, placeRoad, tickColony, energyBalance, BUILDING_DEFS,
+  type ColonyState, type PlacedBuilding,
 } from '../src/colony/simulation';
 import {
   newGame, enterPlanet, landAt, serializeGame, deserializeGame, deserializeWorld,
@@ -48,6 +49,52 @@ describe('Kolonie-Simulation', () => {
   const overlapsRect = (a: Rect, b: Rect): boolean =>
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   /** Anker finden, dessen Grundfläche komplett Land ist und keine `avoid`-Rechtecke schneidet. */
+  /** BFS-Straßenpfad zwischen zwei Gebäuden legen (für Warenaustausch). */
+  function connectViaRoads(colony: ColonyState, local: LocalMap, a: PlacedBuilding, b: PlacedBuilding): void {
+    const defA = BUILDING_DEFS[a.type], defB = BUILDING_DEFS[b.type];
+    const key = (x: number, y: number): string => `${x},${y}`;
+    const occupied = new Set<string>();
+    for (const bb of colony.buildings) {
+      const d = BUILDING_DEFS[bb.type];
+      for (let dy = 0; dy < d.footprintH; dy++) for (let dx = 0; dx < d.footprintW; dx++) {
+        if (bb !== a && bb !== b) occupied.add(key(bb.x + dx, bb.y + dy));
+      }
+    }
+    const targets = new Set<string>();
+    for (let dy = 0; dy < defB.footprintH; dy++) for (let dx = 0; dx < defB.footprintW; dx++) {
+      targets.add(key(b.x + dx, b.y + dy));
+    }
+    const prev = new Map<string, string>();
+    const queue: Array<{ x: number; y: number }> = [];
+    for (let dy = 0; dy < defA.footprintH; dy++) for (let dx = 0; dx < defA.footprintW; dx++) {
+      queue.push({ x: a.x + dx, y: a.y + dy });
+      prev.set(key(a.x + dx, a.y + dy), '');
+    }
+    let found: string | null = null;
+    while (queue.length && !found) {
+      const cur = queue.shift()!;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = cur.x + dx, ny = cur.y + dy;
+        const k = key(nx, ny);
+        if (prev.has(k) || occupied.has(k)) continue;
+        if (nx < 0 || ny < 0 || nx >= local.width || ny >= local.height) continue;
+        const t = local.tiles[ny * local.width + nx];
+        if (t.water !== 'NONE' && !targets.has(k)) continue;
+        prev.set(k, key(cur.x, cur.y));
+        if (targets.has(k)) { found = k; break; }
+        queue.push({ x: nx, y: ny });
+      }
+    }
+    if (!found) throw new Error('kein Straßenpfad gefunden');
+    let k: string | undefined = found;
+    while (k) {
+      const [x, y] = k.split(',').map(Number);
+      placeRoad(colony, local, x, y); // ALREADY_ROAD/OCCUPIED (Ziel-Meilenstein) egal
+      k = prev.get(k) || undefined;
+      if (k === '') break;
+    }
+  }
+
   function findAnchor(local: LocalMap, fw: number, fh: number, avoid: Rect[], pred: (t: (typeof local.tiles)[number]) => boolean) {
     return local.tiles.find((t) => {
       if (t.x + fw > local.width || t.y + fh > local.height || !pred(t)) return false;
@@ -93,7 +140,8 @@ describe('Kolonie-Simulation', () => {
     const landRect = { x: land.x, y: land.y, w: 4, h: 4 };
     const rich = findAnchor(local, 2, 2, [landRect], (t) => t.oreRichness >= 40);
     const poor = findAnchor(local, 2, 2, [landRect], (t) => t.oreRichness < 40);
-    expect(placeBuilding(colony, local, 'POWER_PLANT', land.x, land.y).ok).toBe(true);
+    const powerRes = placeBuilding(colony, local, 'POWER_PLANT', land.x, land.y);
+    expect(powerRes.ok).toBe(true);
     if (poor) {
       const r = placeBuilding(colony, local, 'MINE', poor.x, poor.y);
       expect(r.ok).toBe(false);
@@ -104,7 +152,18 @@ describe('Kolonie-Simulation', () => {
       const r = placeBuilding(colony, local, 'MINE', rich.x, rich.y);
       expect(r.ok).toBe(true);
       const fac = findAnchor(local, 4, 4, [landRect, { x: rich.x, y: rich.y, w: 2, h: 2 }], () => true);
-      if (fac) expect(placeBuilding(colony, local, 'FACTORY', fac.x, fac.y).ok).toBe(true);
+      let facBuilding;
+      if (fac) {
+        const fr = placeBuilding(colony, local, 'FACTORY', fac.x, fac.y);
+        expect(fr.ok).toBe(true);
+        if (fr.ok) facBuilding = fr.building;
+      }
+      // Ohne Straßen isoliert: Mine/Fabrik bleiben still (explizit via Warenaustausch-Regel).
+      // Berührung allein zählt als Verbindung — Pfad explizit legen, falls noch getrennt:
+      if (r.ok && facBuilding) {
+        connectViaRoads(colony, local, r.building, facBuilding);
+        if (powerRes.ok) connectViaRoads(colony, local, r.building, powerRes.building);
+      }
       const beforeOre = colony.ore;
       const beforeGoods = colony.goods;
       const report = tickColony(colony, local);

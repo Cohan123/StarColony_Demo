@@ -38,17 +38,121 @@ export interface PlacedBuilding {
   y: number;
 }
 
+export interface RoadCell {
+  x: number;
+  y: number;
+}
+
 export interface ColonyState {
   tick: number;
   ore: number;
   goods: number;
   population: number;
   buildings: PlacedBuilding[];
+  /** Straßen-Zellen (1×1, Kosten in `ROAD_COST_ORE`). Ältere Spielstände: Feld fehlt → wird per `roadList` migriert. */
+  roads: RoadCell[];
   nextBuildingId: number;
 }
 
+/** Kosten pro Straßen-Zelle (Erz). */
+export const ROAD_COST_ORE = 1;
+
 export function newColony(): ColonyState {
-  return { tick: 0, ore: 120, goods: 60, population: 6, buildings: [], nextBuildingId: 1 };
+  return { tick: 0, ore: 120, goods: 60, population: 6, buildings: [], roads: [], nextBuildingId: 1 };
+}
+
+/** Straßenliste (migriert alte Spielstände ohne `roads`-Feld). */
+export function roadList(s: ColonyState): RoadCell[] {
+  if (!Array.isArray(s.roads)) s.roads = [];
+  return s.roads;
+}
+
+export function roadAt(s: ColonyState, x: number, y: number): boolean {
+  return roadList(s).some((r) => r.x === x && r.y === y);
+}
+
+export type RoadPlacementError = 'OUT_OF_BOUNDS' | 'OCCUPIED' | 'WATER' | 'ALREADY_ROAD' | 'INSUFFICIENT_ORE';
+
+export type RoadPlacementResult =
+  | { ok: true }
+  | { ok: false; error: RoadPlacementError };
+
+/** Eine Straßen-Zelle bauen (auf Land, ohne Gebäude, noch keine Straße). */
+export function placeRoad(s: ColonyState, local: LocalMap, x: number, y: number): RoadPlacementResult {
+  if (x < 0 || y < 0 || x >= local.width || y >= local.height) return { ok: false, error: 'OUT_OF_BOUNDS' };
+  if (buildingAtCell(s, x, y)) return { ok: false, error: 'OCCUPIED' };
+  if (local.tiles[y * local.width + x].water !== 'NONE') return { ok: false, error: 'WATER' };
+  if (roadAt(s, x, y)) return { ok: false, error: 'ALREADY_ROAD' };
+  if (s.ore < ROAD_COST_ORE) return { ok: false, error: 'INSUFFICIENT_ORE' };
+  s.ore -= ROAD_COST_ORE;
+  roadList(s).push({ x, y });
+  return { ok: true };
+}
+
+export function removeRoad(s: ColonyState, x: number, y: number): boolean {
+  const list = roadList(s);
+  const idx = list.findIndex((r) => r.x === x && r.y === y);
+  if (idx < 0) return false;
+  list.splice(idx, 1);
+  return true;
+}
+
+/**
+ * Straßen-Netzwerk: Gebäude sind verbunden, wenn man über Straßen-Zellen
+ * und direkt berührende Gebäude-Grundflächen (4-Nachbarschaft) von einem
+ * zum anderen laufen kann. `connected` = Gebäude in Komponenten mit
+ * mindestens einem weiteren Gebäude. Energie/Lager sind davon unabhängig
+ * (Netz/Depot global) — nur der Waren-/Ressourcenaustausch braucht Straßen:
+ * Minen fördern nur angebunden, Fabriken nur mit erreichbarer Mine,
+ * Bevölkerung wächst nur in angebundenen Wohnhäusern.
+ */
+export function roadComponents(s: ColonyState): {
+  connected: Set<number>;
+  componentOf: Map<number, number>;
+  components: Map<number, number[]>;
+} {
+  const componentOf = new Map<number, number>();
+  const components = new Map<number, number[]>();
+  const connected = new Set<number>();
+  const roadSet = new Set(roadList(s).map((r) => `${r.x},${r.y}`));
+  const buildingAt = new Map<string, PlacedBuilding>();
+  for (const b of s.buildings) {
+    for (const c of footprintCells(b.type, b.x, b.y)) buildingAt.set(`${c.x},${c.y}`, b);
+  }
+  const passable = (x: number, y: number): boolean =>
+    roadSet.has(`${x},${y}`) || buildingAt.has(`${x},${y}`);
+
+  let compId = 0;
+  const seenBuildings = new Set<number>();
+  for (const start of s.buildings) {
+    if (seenBuildings.has(start.id)) continue;
+    // BFS über begehbare Zellen (Straßen + Grundflächen).
+    const members: number[] = [];
+    const visited = new Set<string>();
+    const queue: Array<{ x: number; y: number }> = footprintCells(start.type, start.x, start.y);
+    for (const c of queue) visited.add(`${c.x},${c.y}`);
+    while (queue.length) {
+      const cur = queue.shift()!;
+      const b = buildingAt.get(`${cur.x},${cur.y}`);
+      if (b && !members.includes(b.id)) members.push(b.id);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = cur.x + dx, ny = cur.y + dy;
+        const key = `${nx},${ny}`;
+        if (!visited.has(key) && passable(nx, ny)) {
+          visited.add(key);
+          queue.push({ x: nx, y: ny });
+        }
+      }
+    }
+    for (const id of members) {
+      seenBuildings.add(id);
+      componentOf.set(id, compId);
+      if (members.length >= 2) connected.add(id);
+    }
+    components.set(compId, members);
+    compId++;
+  }
+  return { connected, componentOf, components };
 }
 
 export function storageCapacity(s: ColonyState): number {
@@ -145,15 +249,26 @@ export interface TickReport {
   producedGoods: number;
   populationDelta: number;
   energyNet: number;
+  /** Gebäude mit Straßenverbindung zu mindestens einem anderen Gebäude. */
+  connectedBuildings: number;
 }
 
 /** Ein Tag Simulationszeit. Mutiert den Zustand deterministisch. */
 export function tickColony(s: ColonyState, local: LocalMap): TickReport {
   s.tick++;
   const cap = storageCapacity(s);
+
+  // Straßen-Netzwerk: Warenaustausch braucht Verbindung (s. roadComponents).
+  const { connected, componentOf, components } = roadComponents(s);
+  const compHasMine = (buildingId: number): boolean => {
+    const members = components.get(componentOf.get(buildingId)!) ?? [];
+    return members.some((id) => s.buildings.find((b) => b.id === id)?.type === 'MINE');
+  };
+
   let mined = 0;
   for (const b of s.buildings) {
     if (b.type !== 'MINE') continue;
+    if (!connected.has(b.id)) continue; // ohne Straßenverbindung kein Abtransport
     const tile = local.tiles[b.y * local.width + b.x];
     mined += Math.max(1, Math.round(tile.oreRichness / 25));
   }
@@ -164,6 +279,7 @@ export function tickColony(s: ColonyState, local: LocalMap): TickReport {
   if (net >= 0) {
     for (const b of s.buildings) {
       if (b.type !== 'FACTORY') continue;
+      if (!connected.has(b.id) || !compHasMine(b.id)) continue; // kein Erz-Nachschub per Straße
       if (s.ore >= 3) {
         s.ore -= 3;
         s.goods = Math.min(cap, s.goods + 2);
@@ -174,11 +290,12 @@ export function tickColony(s: ColonyState, local: LocalMap): TickReport {
 
   let popDelta = 0;
   const housing = housingCapacity(s);
-  if (s.population < housing && s.goods >= 1) {
+  const hasConnectedHabitat = s.buildings.some((b) => b.type === 'HABITAT' && connected.has(b.id));
+  if (hasConnectedHabitat && s.population < housing && s.goods >= 1) {
     s.goods -= 1;
     s.population++;
     popDelta = 1;
   }
 
-  return { minedOre: mined, producedGoods: produced, populationDelta: popDelta, energyNet: net };
+  return { minedOre: mined, producedGoods: produced, populationDelta: popDelta, energyNet: net, connectedBuildings: connected.size };
 }
