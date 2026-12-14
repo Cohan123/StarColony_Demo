@@ -43,6 +43,8 @@ export interface BuildingDef {
   energyProduce: number;
   /** Nahrungsertrag/Tag (nur Hydroponik > 0). */
   foodProduce: number;
+  /** Benötigtes Personal (Kolonisten) zum Funktionieren; 0 = passiv (Wohnhaus/Lager). */
+  populationUse: number;
   storageBonus: number;
   housing: number;
   /** Grundfläche in Zellen (Breite × Höhe), Anker = Klickzelle oben-links. */
@@ -52,17 +54,66 @@ export interface BuildingDef {
 }
 
 export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
-  MINE: { type: 'MINE', labelDe: 'Mine', costOre: 10, costGoods: 5, energyUse: 2, energyProduce: 0, foodProduce: 0, storageBonus: 0, housing: 0, footprintW: 2, footprintH: 2, description: 'Fördert Erz (2×2). Benötigt Ankerfeld mit Erzreichtum ≥ 40. Ertrag ∝ Reichtum des Ankerfelds.' },
-  FACTORY: { type: 'FACTORY', labelDe: 'Fabrik', costOre: 25, costGoods: 10, energyUse: 4, energyProduce: 0, foodProduce: 0, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Verarbeitet 3 Erz → 2 Güter pro Tag (nur bei Energieüberschuss). Grundfläche 4×4.' },
-  POWER_PLANT: { type: 'POWER_PLANT', labelDe: 'Kraftwerk', costOre: 15, costGoods: 15, energyUse: 0, energyProduce: 12, foodProduce: 0, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Erzeugt 12 Energie pro Tag. Grundfläche 4×4.' },
-  STORAGE: { type: 'STORAGE', labelDe: 'Lager', costOre: 8, costGoods: 2, energyUse: 0, energyProduce: 0, foodProduce: 0, storageBonus: 200, housing: 0, footprintW: 4, footprintH: 4, description: '+200 Lagerkapazität für Erz und Güter. Grundfläche 4×4.' },
-  HABITAT: { type: 'HABITAT', labelDe: 'Wohnhaus', costOre: 12, costGoods: 8, energyUse: 1, energyProduce: 0, foodProduce: 0, storageBonus: 0, housing: 10, footprintW: 1, footprintH: 1, description: 'Bietet 10 Kolonisten Wohnraum.' },
-  HYDROPONICS: { type: 'HYDROPONICS', labelDe: 'Hydroponik', costOre: 18, costGoods: 8, energyUse: 2, energyProduce: 0, foodProduce: HYDRO_FOOD_PER_DAY, storageBonus: 0, housing: 0, footprintW: 3, footprintH: 2, description: `Erzeugt ${HYDRO_FOOD_PER_DAY} Nahrung/Tag (3×2 Gewächshaus, braucht Straßenverbindung). Bevölkerung isst 1 Nahrung/Tag.` },
-  LOGISTICS_HUB: { type: 'LOGISTICS_HUB', labelDe: 'Logistikzentrum', costOre: 30, costGoods: 15, energyUse: 3, energyProduce: 0, foodProduce: 0, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Steuert den interplanetaren Handel: Export/Import je Ressource (Erz/Güter) einstellbar, verdoppelt die Versandkapazität je Route. Ohne Zentrum gelten die Standard-Richtlinien.' },
+  MINE: { type: 'MINE', labelDe: 'Mine', costOre: 10, costGoods: 5, energyUse: 2, energyProduce: 0, foodProduce: 0, populationUse: 2, storageBonus: 0, housing: 0, footprintW: 2, footprintH: 2, description: 'Fördert Erz (2×2). Benötigt Ankerfeld mit Erzreichtum ≥ 40, Straßenverbindung und 2 Personal. Ertrag ∝ Reichtum des Ankerfelds.' },
+  FACTORY: { type: 'FACTORY', labelDe: 'Fabrik', costOre: 25, costGoods: 10, energyUse: 4, energyProduce: 0, foodProduce: 0, populationUse: 4, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Verarbeitet 3 Erz → 2 Güter pro Tag (nur bei Energieüberschuss, Straßenverbindung und 4 Personal). Grundfläche 4×4.' },
+  POWER_PLANT: { type: 'POWER_PLANT', labelDe: 'Kraftwerk', costOre: 15, costGoods: 15, energyUse: 0, energyProduce: 12, foodProduce: 0, populationUse: 2, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Erzeugt 12 Energie pro Tag (braucht 2 Personal). Grundfläche 4×4.' },
+  STORAGE: { type: 'STORAGE', labelDe: 'Lager', costOre: 8, costGoods: 2, energyUse: 0, energyProduce: 0, foodProduce: 0, populationUse: 0, storageBonus: 200, housing: 0, footprintW: 4, footprintH: 4, description: '+200 Lagerkapazität für Erz und Güter (passiv, ohne Personal). Grundfläche 4×4.' },
+  HABITAT: { type: 'HABITAT', labelDe: 'Wohnhaus', costOre: 12, costGoods: 8, energyUse: 1, energyProduce: 0, foodProduce: 0, populationUse: 0, storageBonus: 0, housing: 10, footprintW: 1, footprintH: 1, description: 'Bietet 10 Kolonisten Wohnraum (passiv).' },
+  HYDROPONICS: { type: 'HYDROPONICS', labelDe: 'Hydroponik', costOre: 18, costGoods: 8, energyUse: 2, energyProduce: 0, foodProduce: HYDRO_FOOD_PER_DAY, populationUse: 3, storageBonus: 0, housing: 0, footprintW: 3, footprintH: 2, description: `Erzeugt ${HYDRO_FOOD_PER_DAY} Nahrung/Tag (3×2 Gewächshaus, braucht Straßenverbindung und 3 Personal). Bevölkerung isst 1 Nahrung/Tag.` },
+  LOGISTICS_HUB: { type: 'LOGISTICS_HUB', labelDe: 'Logistikzentrum', costOre: 30, costGoods: 15, energyUse: 3, energyProduce: 0, foodProduce: 0, populationUse: 2, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Steuert den interplanetaren Handel: Export/Import je Ressource (Erz/Güter) einstellbar, verdoppelt die Versandkapazität je Route (braucht 2 Personal). Ohne besetztes Zentrum gelten die Standard-Richtlinien in Basis-Kapazität.' },
 };
 
 export function hasLogisticsHub(s: ColonyState): boolean {
   return s.buildings.some((b) => b.type === 'LOGISTICS_HUB');
+}
+
+/** Personal-Zuteilung: Backbone zuerst (Energie/Nahrung), dann Förderung/Produktion/Logistik. */
+const STAFF_PRIORITY: Record<BuildingType, number> = {
+  POWER_PLANT: 0, HYDROPONICS: 1, MINE: 2, FACTORY: 3, LOGISTICS_HUB: 4, STORAGE: 5, HABITAT: 6,
+};
+
+/**
+ * Gebäude mit vollständig zugeteiltem Personal (deterministisch:
+ * Priorität Kraftwerk → Hydroponik → Mine → Fabrik → Logistik, dann
+ * Bau-Reihenfolge). Gebäude mit Bedarf 0 (Wohnhaus/Lager) zählen als besetzt.
+ */
+export function staffedBuildingIds(s: ColonyState): Set<number> {
+  let workers = s.population;
+  const staffed = new Set<number>();
+  const ordered = [...s.buildings].sort((a, b) =>
+    (STAFF_PRIORITY[a.type] - STAFF_PRIORITY[b.type]) || (a.id - b.id));
+  for (const b of ordered) {
+    const need = BUILDING_DEFS[b.type].populationUse;
+    if (need === 0 || workers >= need) {
+      staffed.add(b.id);
+      workers -= need;
+    }
+  }
+  return staffed;
+}
+
+export function isStaffed(s: ColonyState, buildingId: number): boolean {
+  return staffedBuildingIds(s).has(buildingId);
+}
+
+export function hasStaffedLogisticsHub(s: ColonyState): boolean {
+  const staffed = staffedBuildingIds(s);
+  return s.buildings.some((b) => b.type === 'LOGISTICS_HUB' && staffed.has(b.id));
+}
+
+export function staffingSummary(s: ColonyState): { required: number; assigned: number; unstaffed: PlacedBuilding[] } {
+  const staffed = staffedBuildingIds(s);
+  let required = 0;
+  let assigned = 0;
+  for (const b of s.buildings) {
+    required += BUILDING_DEFS[b.type].populationUse;
+    if (staffed.has(b.id)) assigned += BUILDING_DEFS[b.type].populationUse;
+  }
+  return {
+    required,
+    assigned,
+    unstaffed: s.buildings.filter((b) => BUILDING_DEFS[b.type].populationUse > 0 && !staffed.has(b.id)),
+  };
 }
 
 export interface PlacedBuilding {
@@ -266,8 +317,11 @@ export function housingCapacity(s: ColonyState): number {
 }
 
 export function energyBalance(s: ColonyState): { produced: number; used: number; net: number } {
+  // Nur besetzte Gebäude erzeugen/verbrauchern Energie.
+  const staffed = staffedBuildingIds(s);
   let produced = 0, used = 0;
   for (const b of s.buildings) {
+    if (!staffed.has(b.id)) continue;
     produced += BUILDING_DEFS[b.type].energyProduce;
     used += BUILDING_DEFS[b.type].energyUse;
   }
@@ -377,10 +431,11 @@ export function tickColony(s: ColonyState, local: LocalMap): TickReport {
   // der Tick selbst meldet tradeGoods=0 (Felder/Netz bleiben global).
   const tradeGoods = 0;
 
+  const staffed = staffedBuildingIds(s);
   let mined = 0;
   for (const b of s.buildings) {
     if (b.type !== 'MINE') continue;
-    if (!connected.has(b.id)) continue; // ohne Straßenverbindung kein Abtransport
+    if (!connected.has(b.id) || !staffed.has(b.id)) continue; // Straße + Personal nötig
     const tile = local.tiles[b.y * local.width + b.x];
     mined += Math.max(1, Math.round(tile.oreRichness / 25));
   }
@@ -391,7 +446,7 @@ export function tickColony(s: ColonyState, local: LocalMap): TickReport {
   if (net >= 0) {
     for (const b of s.buildings) {
       if (b.type !== 'FACTORY') continue;
-      if (!connected.has(b.id) || !compHasMine(b.id)) continue; // kein Erz-Nachschub per Straße
+      if (!staffed.has(b.id) || !connected.has(b.id) || !compHasMine(b.id)) continue; // Personal + Straße + Mine nötig
       if (s.ore >= 3) {
         s.ore -= 3;
         s.goods = Math.min(cap, s.goods + 2);
@@ -415,7 +470,7 @@ export function tickColony(s: ColonyState, local: LocalMap): TickReport {
   // Ohne genug Nahrung: kein Wachstum und Rückgang um 1 (Hungern).
   let foodProduced = 0;
   for (const b of s.buildings) {
-    if (b.type !== 'HYDROPONICS' || !connected.has(b.id)) continue;
+    if (b.type !== 'HYDROPONICS' || !connected.has(b.id) || !staffed.has(b.id)) continue;
     foodProduced += BUILDING_DEFS.HYDROPONICS.foodProduce;
   }
   s.food = Math.min(cap, Math.max(0, foodOf(s) + foodProduced));
@@ -456,9 +511,10 @@ export function dailyBalance(
     const members = components.get(componentOf.get(buildingId)!) ?? [];
     return members.some((id) => s.buildings.find((b) => b.id === id)?.type === 'MINE');
   };
+  const staffed = staffedBuildingIds(s);
   let mined = 0;
   for (const b of s.buildings) {
-    if (b.type !== 'MINE' || !connected.has(b.id)) continue;
+    if (b.type !== 'MINE' || !connected.has(b.id) || !staffed.has(b.id)) continue;
     mined += Math.max(1, Math.round(local.tiles[b.y * local.width + b.x].oreRichness / 25));
   }
   const { net } = energyBalance(s);
@@ -466,16 +522,16 @@ export function dailyBalance(
   let factoryOre = 0, produced = 0;
   if (net >= 0) {
     for (const b of s.buildings) {
-      if (b.type !== 'FACTORY' || !connected.has(b.id) || !compHasMine(b.id)) continue;
+      if (b.type !== 'FACTORY' || !connected.has(b.id) || !compHasMine(b.id) || !staffed.has(b.id)) continue;
       if (orePool >= 3) { orePool -= 3; factoryOre += 3; produced += 2; }
     }
   }
   const growthGoods = (
     s.buildings.some((b) => b.type === 'HABITAT' && connected.has(b.id))
     && s.population < housingCapacity(s) && s.goods + produced + tradeGoodsDelta >= 1
-      && foodOf(s) + connectedFood(s, connected) > s.population * FOOD_PER_COLONIST
+      && foodOf(s) + connectedFood(s, connected, staffed) > s.population * FOOD_PER_COLONIST
   ) ? 1 : 0;
-  const foodProd = connectedFood(s, connected);
+  const foodProd = connectedFood(s, connected, staffed);
   const eaten = Math.min(foodOf(s) + foodProd, s.population * FOOD_PER_COLONIST);
   return {
     ore: mined + tradeOre - factoryOre,
@@ -485,10 +541,11 @@ export function dailyBalance(
   };
 }
 
-function connectedFood(s: ColonyState, connected: Set<number>): number {
+function connectedFood(s: ColonyState, connected: Set<number>, staffed?: Set<number>): number {
+  const staff = staffed ?? staffedBuildingIds(s);
   let total = 0;
   for (const b of s.buildings) {
-    if (b.type === 'HYDROPONICS' && connected.has(b.id)) total += BUILDING_DEFS.HYDROPONICS.foodProduce;
+    if (b.type === 'HYDROPONICS' && connected.has(b.id) && staff.has(b.id)) total += BUILDING_DEFS.HYDROPONICS.foodProduce;
   }
   return total;
 }

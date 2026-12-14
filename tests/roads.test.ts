@@ -71,6 +71,7 @@ describe('Straßen & Warenaustausch', () => {
     expect(placeBuilding(c, local, 'POWER_PLANT', 0, 0).ok).toBe(true);
     expect(placeBuilding(c, local, 'MINE', 8, 2).ok).toBe(true);
     expect(placeBuilding(c, local, 'FACTORY', 4, 6).ok).toBe(true); // 4x4: x4..7,y6..9
+    c.population = 8; // Kraftwerk2+Mine2+Fabrik4 voll besetzt (sonst steht die Fabrik)
     // Nur Kraftwerk<->Mine verbunden (Zeile 2), Fabrik isoliert:
     roadRow(c, local, 2, 4, 7);
     let report = tickColony(c, local);

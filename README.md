@@ -76,6 +76,15 @@ Logistikzentrum dessen Routing-Schalter für Export/Import).
 Oben in der Kopfleiste steht bei mehreren Kolonien ein
 **Kolonie-Pulldown** zum Auswählen der jeweiligen Kolonie.
 
+Gebäude brauchen neben Energie auch **Personal** (Bevölkerung):
+Kraftwerk 2, Hydroponik 3, Mine 2, Fabrik 4, Logistikzentrum 2
+(Wohnhaus/Lager sind passiv). Die Zuteilung erfolgt priorisiert
+(Kraftwerk → Hydroponik → Mine → Fabrik → Logistik, dann
+Bau-Reihenfolge); unbesetzte Gebäude arbeiten nicht (keine Energie/
+Förderung/Produktion/Nahrung, kein Hub-Bonus) und zeigen ein ⚠-Badge.
+Personal-Stand („5/11 · ⚠ 2 unbesetzt“) steht im Kolonie-Panel —
+Bevölkerungswachstum (Wohnhäuser + Nahrung) besetzt sie nach und nach.
+
 Die Kopfzeile zeigt je Ressource Bestand **und Tagesbilanz**
 („Erz 97+4“, grün +, rot −, inkl. Handels-Vorschau des
 Versorgungsnetzes). Auch im Kolonie-Panel als „Tagesbilanz

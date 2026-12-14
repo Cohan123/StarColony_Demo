@@ -83,7 +83,7 @@ describe('Hydroponik & Nahrung', () => {
   it('dailyBalance: Vorzeichen für Erz/Güter/Nahrung/Energie, ohne Mutation', () => {
     const local = syntheticMap((t) => (t.x === 8 && t.y === 0 ? { oreRichness: 50 } : {}));
     const c = newColony();
-    c.ore = 97; c.goods = 40; c.food = 20; c.population = 6;
+    c.ore = 97; c.goods = 40; c.food = 20; c.population = 7; // Kraftwerk2+Hydro3+Mine2 alle besetzt
     expect(placeBuilding(c, local, 'POWER_PLANT', 0, 0).ok).toBe(true);
     expect(placeBuilding(c, local, 'MINE', 8, 0).ok).toBe(true);
     expect(placeBuilding(c, local, 'HYDROPONICS', 5, 2).ok).toBe(true); // 5..7, 2..3 (ohne Berührung zum Kraftwerk)
@@ -94,8 +94,8 @@ describe('Hydroponik & Nahrung', () => {
     const bal = dailyBalance(c, local, 0, 0);
     // Erz: Mine 50/25=2 (+) ; keine Fabrik
     expect(bal.ore).toBe(2);
-    // Nahrung: Hydro 6 - Essen 6 = 0
-    expect(bal.food).toBe(0);
+    // Nahrung: Hydro 6 - Essen 7 (Pop 7) = -1
+    expect(bal.food).toBe(-1);
     // Energie: Kraftwerk 12 - Mine 2 - Hydro 2 = +8
     expect(bal.energy).toBe(8);
     // ohne Mutation
@@ -104,8 +104,8 @@ describe('Hydroponik & Nahrung', () => {
     const bal2 = dailyBalance(c, local, -5, -1);
     expect(bal2.ore).toBe(-3);
     expect(bal2.goods).toBeLessThanOrEqual(-1);
-    // Ohne Hydroponik-Verbindung (Straße weg) fällt Nahrung auf -6
+    // Ohne Hydroponik-Verbindung (Straße weg) fällt Nahrung auf -Essen (Pop 7)
     c.roads = c.roads.filter((r) => !(r.x === 5 && r.y === 1));
-    expect(dailyBalance(c, local, 0, 0).food).toBe(-6);
+    expect(dailyBalance(c, local, 0, 0).food).toBe(-7);
   });
 });

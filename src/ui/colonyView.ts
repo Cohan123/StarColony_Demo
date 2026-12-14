@@ -2,7 +2,7 @@ import { BIOME_COLORS } from '../worldgen/biomes';
 import type { LocalMap, LocalTile } from '../local/localMap';
 import {
   BUILDING_DEFS, canPlaceBuilding, footprintCells, roadAt, roadComponents, roadList,
-  ROAD_COST_ORE, buildingAtCell,
+  ROAD_COST_ORE, buildingAtCell, staffedBuildingIds,
   type BuildingType, type ColonyState, type PlacedBuilding,
 } from '../colony/simulation';
 import { drawTerrainTiles, stackForBiome, WATER_STACK } from './tileset';
@@ -244,11 +244,17 @@ export class ColonyView {
       // Fahrzeuge auf den Straßen zwischen verbundenen Gebäuden.
       this.drawVehicles(ctx, local, colony, state.timeSec);
 
-      // Warn-Badge: Mine/Fabrik/Wohnhaus/Hydroponik ohne Verbindung arbeitet nicht.
+      // Warn-Badge: Gebäude ohne Straßenverbindung ODER ohne Personal arbeitet nicht.
       // NACH den Gebäuden zeichnen, sonst malt die Gebäude-Grafik es zu.
+      const staffedSet = staffedBuildingIds(colony);
       for (const b of colony.buildings) {
-        if (b.type === 'POWER_PLANT' || b.type === 'STORAGE' || b.type === 'LOGISTICS_HUB') continue;
-        if (level !== tops[b.y * w + b.x] || connectedSet.has(b.id)) continue;
+        const needsRoad = b.type !== 'POWER_PLANT' && b.type !== 'STORAGE' && b.type !== 'LOGISTICS_HUB';
+        const needsWorkers = BUILDING_DEFS[b.type].populationUse > 0;
+        if (!needsRoad && !needsWorkers) continue;
+        const unstaffed = needsWorkers && !staffedSet.has(b.id);
+        const unconnected = needsRoad && !connectedSet.has(b.id);
+        if (!unstaffed && !unconnected) continue;
+        if (level !== tops[b.y * w + b.x]) continue;
         const def = BUILDING_DEFS[b.type];
         const bw = def.footprintW * this.cell;
         const bx = this.offX + b.x * this.cell + bw;

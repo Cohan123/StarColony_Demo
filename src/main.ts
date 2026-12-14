@@ -12,7 +12,7 @@ import {
   BUILDING_DEFS, placeBuilding, removeBuilding, tickColony,
   energyBalance, housingCapacity, buildingAtCell, footprintCells,
   placeRoad, removeRoad, roadAt, roadComponents, ROAD_COST_ORE,
-  dailyBalance, foodOf, routingOf, hasLogisticsHub, addManualRoute, removeManualRoute, manualRoutes,
+  dailyBalance, foodOf, routingOf, hasLogisticsHub, staffingSummary, isStaffed, addManualRoute, removeManualRoute, manualRoutes,
   type BuildingType,
 } from './colony/simulation';
 import { SystemView } from './ui/systemView';
@@ -945,8 +945,7 @@ class App {
       const chk = (id: 'exportOre' | 'exportGoods' | 'importOre' | 'importGoods', label: string) =>
         `<label><input id="route-${id}" type="checkbox" ${r[id] ? 'checked' : ''} /> ${label}</label>`;
       host.innerHTML = `
-        <p><b>Logistikzentrum</b> (${hovered.x}, ${hovered.y}) — Versandkapazität verdoppelt
-        (8 Erz / 6 Güter je Route).</p>
+        <p><b>Logistikzentrum</b> (${hovered.x}, ${hovered.y}) — ${isStaffed(c, hovered.id) ? 'besetzt: Richtlinien aktiv, Versandkapazität verdoppelt (8 Erz / 6 Güter je Route).' : '⚠ unbesetzt (braucht 2 Personal): Standard-Richtlinien in Basis-Kapazität.'}</p>
         <div class="kv">
           <span class="k">Export</span><span class="v">${chk('exportOre', 'Erz')} ${chk('exportGoods', 'Güter')}</span>
           <span class="k">Import</span><span class="v">${chk('importOre', 'Erz')} ${chk('importGoods', 'Güter')}</span>
@@ -966,6 +965,7 @@ class App {
         <p>${def.description}</p>
         <div class="kv">
           <span class="k">Status</span><span class="v">${connected ? 'verbunden ✓' : 'nicht verbunden ⚠ (Straße bauen)'}</span>
+          <span class="k">Personal</span><span class="v">${def.populationUse === 0 ? 'passiv (keins nötig)' : isStaffed(c, hovered.id) ? `besetzt (${def.populationUse}) ✓` : `⚠ unbesetzt (braucht ${def.populationUse})`}</span>
         </div>`;
       return;
     }
@@ -1047,6 +1047,7 @@ class App {
         <span class="k">Nahrung</span><span class="v">${Math.floor(foodOf(c))} (Verbrauch ${c.population}/Tag)</span>
         <span class="k">Energie (Verbrauch/Produktion)</span><span class="v">${e.used} / ${e.produced} (${e.net >= 0 ? '+' : ''}${e.net})</span>
         <span class="k">Bevölkerung / Wohnraum</span><span class="v">${c.population} / ${housingCapacity(c)}</span>
+        <span class="k">Personal</span><span class="v">${(() => { const s = staffingSummary(c); return s.unstaffed.length ? `${s.assigned}/${s.required} · ⚠ ${s.unstaffed.length} unbesetzt` : `${s.assigned}/${s.required} · voll besetzt ✓`; })()}</span>
         <span class="k">Gebäude</span><span class="v">${c.buildings.length}</span>
         <span class="k">Straßen</span><span class="v">${(c.roads ?? []).length} Zellen · ${roadComponents(c).connected.size}/${c.buildings.length} verbunden</span>
         ${(() => { const bal = dailyBalance(c, this.state.local!, 0, 0); const f = (n: number) => n > 0 ? `+${n}` : `${n}`; return `<span class="k">Tagesbilanz (ohne Handel)</span><span class="v">Erz ${f(bal.ore)} · Güter ${f(bal.goods)} · Nahrung ${f(bal.food)} · Energie ${f(bal.energy)}</span>`; })()}

@@ -15,7 +15,7 @@
  * `ColonyState.planetNetwork` für den Handels-Tick.
  */
 import type { ColonyState } from '../colony/simulation';
-import { roadList, storageCapacity, routingOf, hasLogisticsHub } from '../colony/simulation';
+import { roadList, storageCapacity, routingOf, hasStaffedLogisticsHub, DEFAULT_ROUTING, type RoutingPolicy } from '../colony/simulation';
 import type { LocalMap } from '../local/localMap';
 import { hashTick } from '../colony/simulation';
 
@@ -161,11 +161,14 @@ export function applyPlanetTrade(
   const perOre = new Map<number, number>();
   const perGoods = new Map<number, number>();
   const caps = colonies.map((c) => storageCapacity(c));
-  // Kapazität je Route: Basis 4 Erz / 3 Güter; Logistikzentrum verdoppelt.
-  const oreCapOf = (c: ColonyState): number => (hasLogisticsHub(c) ? 8 : 4);
-  const goodsCapOf = (c: ColonyState): number => (hasLogisticsHub(c) ? 6 : 3);
+  // Kapazität je Route: Basis 4 Erz / 3 Güter; BESCHICKTES Logistikzentrum verdoppelt.
+  const oreCapOf = (c: ColonyState): number => (hasStaffedLogisticsHub(c) ? 8 : 4);
+  const goodsCapOf = (c: ColonyState): number => (hasStaffedLogisticsHub(c) ? 6 : 3);
+  // Richtlinien gelten nur mit besetztem Logistikzentrum; sonst Defaults (alles an).
+  const effRouting = (c: ColonyState): RoutingPolicy =>
+    hasStaffedLogisticsHub(c) ? routingOf(c) : DEFAULT_ROUTING;
   const sendsOre = colonies.map((c) => {
-    const r = routingOf(c);
+    const r = effRouting(c);
     return (c.planetNetwork?.connectedColonies ?? 0) >= 1 && r.exportOre && c.ore >= 4
       ? Math.min(oreCapOf(c), Math.floor((c.ore - 4) / 2) + 1)
       : 0;
@@ -181,7 +184,7 @@ export function applyPlanetTrade(
     let remaining = sendsOre[si];
     const receivers = colonies
       .map((c, i) => i)
-      .filter((i) => i !== si && inNet(colonies[i]) && routingOf(colonies[i]).importOre)
+      .filter((i) => i !== si && inNet(colonies[i]) && effRouting(colonies[i]).importOre)
       .sort((a, b) => colonies[a].ore - colonies[b].ore);
     for (const ri of receivers) {
       if (remaining <= 0) break;
@@ -202,11 +205,11 @@ export function applyPlanetTrade(
   const goodsOrder = colonies.map((c, i) => i).sort((a, b) => colonies[b].goods - colonies[a].goods);
   for (const si of goodsOrder) {
     const sender = colonies[si];
-    if (!inNet(sender) || !routingOf(sender).exportGoods || sender.goods <= 20) continue;
+    if (!inNet(sender) || !effRouting(sender).exportGoods || sender.goods <= 20) continue;
     let remaining = Math.min(goodsCapOf(sender), sender.goods - 20);
     const receivers = colonies
       .map((c, i) => i)
-      .filter((i) => i !== si && inNet(colonies[i]) && routingOf(colonies[i]).importGoods)
+      .filter((i) => i !== si && inNet(colonies[i]) && effRouting(colonies[i]).importGoods)
       .sort((a, b) => colonies[a].goods - colonies[b].goods);
     for (const ri of receivers) {
       if (remaining <= 0) break;
