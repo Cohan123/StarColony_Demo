@@ -1,7 +1,7 @@
 import { Rng, randomSeedString } from './core/rng';
 import {
   newGame, enterPlanet, landAt, serializeGame, deserializeGame, deserializeWorld,
-  type GameState,
+  activeColony, syncLegacyFields, type GameState,
 } from './save/savegame';
 import { WorldGenerationError, type GeneratedWorld } from './worldgen/generator';
 import { habitabilityScore } from './system/starSystem';
@@ -20,7 +20,7 @@ import { loadTilesets } from './ui/tileset';
 import { decorForCell, hash01, landscapeProfile, type DecorKind } from './ui/landscape';
 import { levelLabel, topLevelForTile } from './ui/zlevels';
 import { oreTierFor, ORE_TIER_LABELS_DE } from './ui/resources';
-import { refreshPlanetNetwork, planetRoutes, gateAnchors, type PlanetColony } from './planet/planetNetwork';
+import { refreshPlanetNetwork, planetRoutes, gateAnchors, applyPlanetTrade, type PlanetColony } from './planet/planetNetwork';
 
 type ViewName = 'system' | 'world' | 'colony';
 type Tool = BuildingType | 'ROAD' | 'DEMOLISH';
@@ -446,8 +446,8 @@ class App {
     this.state = state;
     this.world = state.world ? deserializeWorld(state.world) : null;
     this.selectedPlanetId = state.selectedPlanetId;
-    this.selectedTile = state.landingTileIndex;
-    this.view = state.local ? 'colony' : state.world ? 'world' : 'system';
+    this.selectedTile = state.landingTileIndex ?? null;
+    this.view = state.colonies.length ? 'colony' : state.world ? 'world' : 'system';
     this.stopAutoplay();
     this.refresh();
   }
@@ -462,7 +462,7 @@ class App {
     await new Promise((r) => setTimeout(r, 30));
     try {
       this.world = enterPlanet(this.state, planet.id);
-      this.selectedTile = null;
+      this.selectedTile = this.state.landingTileIndex ?? null;
       this.view = 'world';
       const w = this.world;
       this.setStatus(
@@ -482,18 +482,59 @@ class App {
 
   private landSelected(): void {
     if (this.selectedTile === null) return;
+    const existed = this.state.colonies.some((c) => c.tileIndex === this.selectedTile);
     landAt(this.state, this.selectedTile);
     this.view = 'colony';
-    this.setStatus('Landung erfolgt. Kolonie gegründet — baue zuerst ein Kraftwerk.');
+    this.setStatus(existed
+      ? `Kolonie an Tile ${this.selectedTile} geöffnet (bestehende Kolonie, keine Neugründung).`
+      : 'Landung erfolgt. Kolonie gegründet — baue zuerst ein Kraftwerk. Bestehende Kolonien bleiben erhalten.');
     this.refresh();
   }
 
+  /** Alle Kolonien (aktive zuerst für Berichte) — Tick läuft über ALLE. */
+  private allColonies() {
+    return this.state.colonies;
+  }
+
   private doTick(): void {
-    if (!this.state.local || !this.state.colony) return;
-    const report = tickColony(this.state.colony, this.state.local);
-    this.colonyMsg = `Tag ${this.state.colony.tick}: +${report.minedOre} Erz, +${report.producedGoods} Güter${report.tradeGoods > 0 ? `, +${report.tradeGoods} Handel` : ''}, Energie ${report.energyNet >= 0 ? '+' : ''}${report.energyNet}, ${report.connectedBuildings} Gebäude verbunden.`;
+    const records = this.allColonies();
+    if (!records.length) return;
+    // 1) Versorgungs-Handel zwischen Tor-Kolonien (vor dem Tick).
+    const tickDay = Math.max(...records.map((r) => r.colony.tick)) + 1;
+    const trade = applyPlanetTrade(records.map((r) => r.colony), tickDay);
+    // 2) Jede Kolonie tickt einzeln (lokale Regeln: Förderung/Produktion/Wachstum).
+    let minedTotal = 0, producedTotal = 0, connectedTotal = 0;
+    for (const rec of records) {
+      const rep = tickColony(rec.colony, rec.local);
+      minedTotal += rep.minedOre;
+      producedTotal += rep.producedGoods;
+      connectedTotal += rep.connectedBuildings;
+    }
+    const active = activeColony(this.state);
+    const activeIdx = this.state.activeColonyIndex ?? 0;
+    const flowTxt = trade.flows.length
+      ? ` Handel: ${trade.flows.map((f) => `K${f.fromColony + 1}→K${f.toColony + 1} (${f.ore} Erz${f.goods ? `, ${f.goods} Güter` : ''})`).join(', ')}.`
+      : '';
+    const activeTradeOre = trade.perColonyOre.get(activeIdx) ?? 0;
+    const activeTradeGoods = trade.perColonyGoods.get(activeIdx) ?? 0;
+    this.colonyMsg = `Tag ${active?.colony.tick ?? tickDay}: ${records.length} Kolonie(n) — gesamt +${minedTotal} Erz, +${producedTotal} Güter${activeTradeOre !== 0 || activeTradeGoods !== 0 ? ` (diese: ${activeTradeOre >= 0 ? '+' : ''}${activeTradeOre} Erz, ${activeTradeGoods >= 0 ? '+' : ''}${activeTradeGoods} Güter Handel)` : ''}; ${connectedTotal} Gebäude verbunden.${flowTxt}`;
     this.updateResourceBar();
     this.renderPanel();
+  }
+
+  /** Aktive Kolonie wechseln (Zeiger + Legacy-Sync + Netz auffrischen). */
+  private selectColony(index: number): void {
+    if (index < 0 || index >= this.state.colonies.length) return;
+    this.state.activeColonyIndex = index;
+    syncLegacyFields(this.state);
+    const seed = this.world?.seeds.world ?? 0;
+    refreshPlanetNetwork(
+      this.state.colonies.map((c) => ({ local: c.local, colony: c.colony })), seed,
+    );
+    this.selectedTile = this.state.landingTileIndex ?? null;
+    this.view = 'colony';
+    this.colonyView.resetCamera();
+    this.refresh();
   }
 
   private toggleAutoplay(): void {
@@ -515,10 +556,10 @@ class App {
 
   /** Kolonien des Spielstands für Routen/Gate-Status (frisch aus State abgeleitet). */
   private planetColonies(): PlanetColony[] {
-    if (!this.state.local || !this.state.colony) return [];
+    if (!this.state.colonies.length) return [];
     const seed = this.world?.seeds.world ?? 0;
     return refreshPlanetNetwork(
-      [{ local: this.state.local, colony: this.state.colony }], seed,
+      this.state.colonies.map((c) => ({ local: c.local, colony: c.colony })), seed,
     );
   }
 
@@ -539,12 +580,12 @@ class App {
       if (this.world) {
         this.worldView.draw(this.ctx, this.world, {
           selectedTile: this.selectedTile, hoverTile: this.hoverTile, showSuitability: this.showSuitability,
-          colonyTile: this.state.colony ? this.state.landingTileIndex : null,
+          colonyTile: this.state.colony ? (this.state.landingTileIndex ?? null) : null,
           planetColonies: this.planetColonies(),
         });
       }
     } else if (this.view === 'colony' && this.state.local) {
-      this.colonyView.draw(this.ctx, this.state.local, this.state.colony, {
+      this.colonyView.draw(this.ctx, this.state.local, this.state.colony ?? null, {
         hoverCell: this.hoverCell, selectedTool: this.tool, showResourceOverlay: this.showResourceOverlay,
       });
     }
@@ -553,7 +594,7 @@ class App {
   private updateNav(): void {
     document.querySelectorAll<HTMLButtonElement>('#viewnav .navbtn').forEach((btn) => {
       const v = btn.dataset.view as ViewName;
-      btn.disabled = (v === 'world' && !this.state.world) || (v === 'colony' && !this.state.local);
+      btn.disabled = (v === 'world' && !this.state.world) || (v === 'colony' && !this.state.colonies.length);
       btn.classList.toggle('active', v === this.view);
     });
     el<HTMLDivElement>('resources').classList.toggle('hidden', !this.state.colony);
@@ -671,21 +712,20 @@ class App {
     el<HTMLDivElement>('panel-content').innerHTML = `
       <h2>Planet ${this.state.system.planets[this.state.selectedPlanetId ?? 0]?.name ?? ''} — Landeplatz wählen</h2>
       <p>Wie das Embark-System: Fahre über die Karte, um Klima, Gelände und Ressourcen eines Tiles zu prüfen, klicke zur Auswahl. Grün = Eignung.</p>
-      ${this.state.colony && this.state.landingTileIndex !== null ? `<p>◈ Deine Kolonie steht an Tile (${this.state.landingTileIndex % w.fields.width}, ${Math.floor(this.state.landingTileIndex / w.fields.width)}) — Cyan-Symbol auf der Karte. Erneutes Landen an einem anderen Tile setzt die Kolonie zurück.</p>` : ''}
+      ${this.state.colonies.length ? `<p>◈ ${this.state.colonies.length} Kolonie(n) auf dieser Welt — Cyan-Symbole auf der Karte. Bestehende Kolonien bleiben beim Landen an neuen Tiles erhalten.</p>` : ''}
       ${(() => {
         const pcs = this.planetColonies();
         if (!pcs.length) return '';
         const routes = planetRoutes(pcs, w.fields.width, w.fields.height);
-        const gated = pcs.filter((c) => c.gate !== null);
-        const lines = gated.map((c) => `<div class="legend"><span class="sw" style="background:#22d3ee"></span>Kolonie ${c.index + 1} · Tor ${c.gate!.count} Zellen · Routen: ${c.routePartners.length}</div>`).join('');
-        return `<h3>Planetennetz</h3>${lines || '<p>Keine Tor-Anschlüsse: Straße bis an den lokalen Kartenrand bauen.</p>'}${routes.length ? `<p>${routes.length} Handelsroute(n) aktiv — verbundene Kolonien handeln (Güter-Bonus im Tag-Tick).</p>` : ''}`;
+        const lines = pcs.map((c) => `<div class="legend"><span class="sw" style="background:#22d3ee"></span>Kolonie ${c.index + 1} · Tile (${c.tileX}, ${c.tileY}) · ${c.gate ? `Tor ${c.gate.count} Zellen · Routen: ${c.routePartners.length}` : 'kein Tor'} <button data-open-colony="${c.index}">Öffnen</button></div>`).join('');
+        return `<h3>Kolonien & Planetennetz</h3>${lines}${routes.length ? `<p>${routes.length} Handelsroute(n) aktiv — Tor-Kolonien tauschen Erz/Güter im Versorgungsnetz (Tag-Tick).</p>` : '<p>Keine Routen: Straße einer Kolonie bis an den lokalen Kartenrand bauen (Tor), dann mit weiteren Tor-Kolonien verbinden.</p>'}`;
       })()}
       <label><input id="chk-suit" type="checkbox" ${this.showSuitability ? 'checked' : ''} /> Eignungs-Overlay</label>
       <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
       <p>Mausrad oder Strg+Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
       <h3>Gewähltes Tile</h3>
       <div id="tile-info">${this.selectedTile !== null ? this.tileInfoHtml(this.selectedTile) : '<p>Noch kein Tile gewählt.</p>'}</div>
-      <div class="row"><button id="btn-land" class="primary" ${canLand ? '' : 'disabled'}>Hier landen und Kolonie gründen</button></div>
+      <div class="row"><button id="btn-land" class="primary" ${canLand ? '' : 'disabled'}>${this.selectedTile !== null && this.state.colonies.some((c) => c.tileIndex === this.selectedTile) ? 'Kolonie öffnen' : 'Hier landen und Kolonie gründen'}</button></div>
       <h3>Weltfakten</h3>
       <div class="kv">
         <span class="k">Größe</span><span class="v">${w.fields.width}×${w.fields.height}</span>
@@ -703,6 +743,9 @@ class App {
       this.draw();
     });
     this.bindZoomButtons();
+    document.querySelectorAll<HTMLButtonElement>('[data-open-colony]').forEach((btn) => {
+      btn.addEventListener('click', () => this.selectColony(Number(btn.dataset.openColony)));
+    });
     const landBtn = document.getElementById('btn-land');
     if (landBtn) landBtn.addEventListener('click', () => this.landSelected());
     el<HTMLButtonElement>('btn-copy-params').addEventListener('click', () => {
@@ -763,8 +806,13 @@ class App {
       { id: 'ROAD', label: 'Straße', sub: `${ROAD_COST_ORE} Erz/Zelle · verbindet Gebäude` },
       { id: 'DEMOLISH', label: 'Abriss', sub: 'Gebäude/Straßen entfernen' },
     ];
+    const colonySwitch = this.state.colonies.length > 1
+      ? `<div class="row">${this.state.colonies.map((rec, i) => `<button data-switch-colony="${i}" class="${i === this.state.activeColonyIndex ? 'selected' : ''}">Kolonie ${i + 1} (${rec.local.parentTileX}, ${rec.local.parentTileY})</button>`).join('')}</div>`
+      : '';
     el<HTMLDivElement>('panel-content').innerHTML = `
-      <h2>Kolonie — Tag ${c.tick}</h2>
+      <h2>Kolonie ${((this.state.activeColonyIndex ?? 0) + 1)} — Tag ${c.tick}</h2>
+      ${colonySwitch}
+      <p>${this.state.colonies.length} Kolonie(n) auf dieser Welt · Tag-Tick läuft über alle; Handel nur zwischen Tor-Kolonien.</p>
       <div class="kv">
         <span class="k">Erz / Güter</span><span class="v">${Math.floor(c.ore)} / ${Math.floor(c.goods)} (Lager ${storageCapText(c)})</span>
         <span class="k">Energie (Verbrauch/Produktion)</span><span class="v">${e.used} / ${e.produced} (${e.net >= 0 ? '+' : ''}${e.net})</span>
@@ -809,7 +857,10 @@ class App {
       </div>
       <p id="colony-msg">${this.colonyMsg}</p>
       <h3>So funktioniert die Kolonie</h3>
-      <p>1) Kraftwerk bauen (Energie). 2) Mine auf Zelle mit Erz ≥ 40 (Rhombus-Marker / Zellinfo). 3) **Straßen ziehen**: Warenaustausch braucht Verbindungen — Mine fördert nur angebunden, Fabrik produziert nur mit erreichbarer Mine im selben Netz (plus Energieüberschuss), Bevölkerung wächst nur in angebundenen Wohnhäusern. Gebäude ohne Verbindung zeigen ⚠. Ziehen mit „Straße“ malt die Zellen (1 Erz/Zelle). Start-Erz/-Güter: 120/60.</p>`;
+      <p>1) Kraftwerk bauen (Energie). 2) Mine auf Zelle mit Erz ≥ 40 (Rhombus-Marker / Zellinfo). 3) **Straßen ziehen**: Warenaustausch braucht Verbindungen — Mine fördert nur angebunden, Fabrik produziert nur mit erreichbarer Mine im selben Netz (plus Energieüberschuss), Bevölkerung wächst nur in angebundenen Wohnhäusern. Gebäude ohne Verbindung zeigen ⚠. Ziehen mit „Straße“ malt die Zellen (1 Erz/Zelle). 4) **Tor bauen**: Straße bis an den Kartenrand führen — dann tauschen Tor-Kolonien Erz/Güter im Versorgungsnetz. Weitere Kolonien per Landung an anderen Tiles gründen (bleiben erhalten). Start-Erz/-Güter: 120/60.</p>`;
+    document.querySelectorAll<HTMLButtonElement>('[data-switch-colony]').forEach((btn) => {
+      btn.addEventListener('click', () => this.selectColony(Number(btn.dataset.switchColony)));
+    });
     document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.tool = btn.dataset.tool as Tool;

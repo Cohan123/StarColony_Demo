@@ -66,17 +66,21 @@ Durchfluss von/zu Fluss-Nachbartiles), Seen als Teich um die Tile-Mitte
 (relatives See-Level + Radius) bzw. Ufer-Ellipse bei See-Nachbarn, Ozean
 über Höhen-Schwelle plus Uferstreifen bei Ozean-Nachbarn (`localMap.ts`).
 
+Mehrere Kolonien pro Welt sind **persistent**: Jede Landung an einem
+neuen Tile gründet eine eigene Kolonie (eigene lokale Karte + Zustand),
+Landung am selben Tile öffnet sie wieder — nichts wird überschrieben.
+Kolonien per Umschalter im Kolonie-Panel oder „Öffnen“ in der
+Welt-Panel-Liste wechseln. Der Tag-Tick läuft über **alle** Kolonien.
+
 Führt eine Straße bis an den Rand der lokalen Karte (48×48), entsteht
 dort eine **Anschlussstelle (Tor)** zur Planetenoberfläche
 (`src/planet/planetNetwork.ts`): Cyan-Pfeilring an der Randzelle,
 Torstation (Ring) am Kolonie-Tile auf der Planet/Embark-Karte.
-Kolonien mit Toren sind paarweise per Handelsroute (gestrichelter
-Bogen) verbunden — verbundene Kolonien erhalten im Tag-Tick
-periodisch Handelsgüter (deterministisch). Routen-Status steht im
-Welt-Panel („Planetennetz“, Tor-Zellen/Routen je Kolonie) und im
-Kolonie-Panel („Tor-Anschluss“). Aktuell führt ein Spielstand eine
-aktive Kolonie; die Datenstruktur trägt bereits mehrere
-Außenposten (Mehrkolonien-Erweiterung).
+Kolonien mit Toren bilden ein **Versorgungsnetz**: paarweise Routen
+(gestrichelte Bögen) und tägliche Erz-/Güter-Ströme zwischen
+Überschuss- und Mangel-Kolonien (gedeckelt, deterministisch).
+Routen-Status steht im Welt-Panel („Kolonien & Planetennetz“) und
+im Kolonie-Panel („Tor-Anschluss“).
 
 Die Planet/Embark-Karte zeigt die gegründete Kolonie als Cyan-Symbol
 (Rhombus mit Kern; Flagge + „Kolonie“-Label bei Zellen ≥ 12 px) am

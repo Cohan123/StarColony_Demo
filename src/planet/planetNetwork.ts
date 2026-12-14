@@ -15,7 +15,7 @@
  * `ColonyState.planetNetwork` für den Handels-Tick.
  */
 import type { ColonyState } from '../colony/simulation';
-import { roadList } from '../colony/simulation';
+import { roadList, storageCapacity } from '../colony/simulation';
 import type { LocalMap } from '../local/localMap';
 import { hashTick } from '../colony/simulation';
 
@@ -137,6 +137,85 @@ export function refreshPlanetNetwork(colonies: Array<{ local: LocalMap | null; c
 
 function colonises(list: Array<{ local: LocalMap | null; colony: ColonyState | null }>) {
   return list.filter((e) => e.local !== null);
+}
+
+export interface TradeFlow {
+  fromColony: number;
+  toColony: number;
+  ore: number;
+  goods: number;
+}
+
+/**
+ * Versorgungs-Handel zwischen allen Tor-Kolonien (vor dem Tick aufrufen):
+ * Jeder Tag fließt Erz von Überschuss- zu Mangel-Kolonien und Güter in
+ * Gegenrichtung — gedeckelt, deterministisch (Hash aus Tick + Kolonie-Seed).
+ * Mengen: Erz bis 4/Tag je Route, Güter bis 3/Tag je Route; nur was Sender
+ * hat (Erz ≥ 4 für Versand; Güter-Versand nur bei Bestand > 20).
+ * Mutation der ColonyStates inklusive Lager-Deckel.
+ */
+export function applyPlanetTrade(
+  colonies: ColonyState[], tick: number,
+): { flows: TradeFlow[]; perColonyOre: Map<number, number>; perColonyGoods: Map<number, number> } {
+  const flows: TradeFlow[] = [];
+  const perOre = new Map<number, number>();
+  const perGoods = new Map<number, number>();
+  const caps = colonies.map((c) => storageCapacity(c));
+  const sendsOre = colonies.map((c, i) =>
+    (c.planetNetwork?.connectedColonies ?? 0) >= 1 && c.ore >= 4
+      ? Math.min(4, Math.floor((c.ore - 4) / 2) + 1)
+      : 0);
+  const ordered = colonies.map((c, i) => i)
+    // Deterministische Reihenfolge: größter Überschuss zuerst versenden.
+    .sort((a, b) => colonies[b].ore - colonies[a].ore);
+  void tick;
+  for (const si of ordered) {
+    if (!sendsOre[si]) continue;
+    const sender = colonies[si];
+    let remaining = sendsOre[si];
+    // Empfänger: Mangel zuerst (kleinster Erzbestand), Sender ausgeschlossen.
+    const receivers = colonies
+      .map((c, i) => i)
+      .filter((i) => i !== si && (colonies[i].planetNetwork?.connectedColonies ?? 0) >= 1)
+      .sort((a, b) => colonies[a].ore - colonies[b].ore);
+    for (const ri of receivers) {
+      if (remaining <= 0) break;
+      const recv = colonies[ri];
+      const room = Math.max(0, caps[ri] - recv.ore);
+      const amount = Math.min(remaining, room, 4);
+      if (amount <= 0) continue;
+      sender.ore -= amount;
+      recv.ore += amount;
+      remaining -= amount;
+      flows.push({ fromColony: si, toColony: ri, ore: amount, goods: 0 });
+      perOre.set(si, (perOre.get(si) ?? 0) - amount);
+      perOre.set(ri, (perOre.get(ri) ?? 0) + amount);
+    }
+    // Güter-Gegengeschäft: Sender schickt Güter an Empfänger mit Mangel.
+    if (sender.goods > 20) {
+      const gReceivers = colonies
+        .map((c, i) => i)
+        .filter((i) => i !== si && (colonies[i].planetNetwork?.connectedColonies ?? 0) >= 1)
+        .sort((a, b) => colonies[a].goods - colonies[b].goods);
+      let gRemaining = Math.min(3, sender.goods - 20);
+      for (const ri of gReceivers) {
+        if (gRemaining <= 0) break;
+        const recv = colonies[ri];
+        const room = Math.max(0, caps[ri] - recv.goods);
+        const amount = Math.min(gRemaining, room, 3);
+        if (amount <= 0) continue;
+        sender.goods -= amount;
+        recv.goods += amount;
+        gRemaining -= amount;
+        const last = flows[flows.length - 1];
+        if (last && last.fromColony === si && last.toColony === ri) last.goods += amount;
+        else flows.push({ fromColony: si, toColony: ri, ore: 0, goods: amount });
+        perGoods.set(si, (perGoods.get(si) ?? 0) - amount);
+        perGoods.set(ri, (perGoods.get(ri) ?? 0) + amount);
+      }
+    }
+  }
+  return { flows, perColonyOre: perOre, perColonyGoods: perGoods };
 }
 
 /** Deterministischer Seed-Anteil für Tor-Routen (Render-Stabilität). */

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { LocalMap, LocalTile } from '../src/local/localMap';
 import { newColony, placeRoad, placeBuilding, tickColony, type ColonyState } from '../src/colony/simulation';
-import { gateAnchors, refreshPlanetNetwork, planetRoutes } from '../src/planet/planetNetwork';
+import { gateAnchors, refreshPlanetNetwork, planetRoutes, applyPlanetTrade } from '../src/planet/planetNetwork';
 
 function syntheticMap(parentX = 0, parentY = 0): LocalMap {
   const tiles: LocalTile[] = [];
@@ -69,19 +69,22 @@ describe('Planetennetz: Tor-Anschlüsse & Routen', () => {
     expect(planetRoutes(solo, 129, 129)).toHaveLength(0);
   });
 
-  it('Handel im Tick: verbundene Kolonie erhält periodisch Güter, unverbundene nicht', () => {
-    const local = syntheticMap();
-    const c = newColony();
-    c.goods = 10;
-    c.planetNetwork = { connectedColonies: 1, seed: 12345 };
-    let tradeTotal = 0;
-    for (let i = 0; i < 60; i++) tradeTotal += tickColony(c, local).tradeGoods;
-    expect(tradeTotal).toBeGreaterThan(0);
-    const c2 = newColony();
-    c2.goods = 10;
-    let trade0 = 0;
-    for (let i = 0; i < 60; i++) trade0 += tickColony(c2, local).tradeGoods;
-    expect(trade0).toBe(0);
+  it('Versorgungshandel: Erz/Güter fließen zwischen Tor-Kolonien, isolierte nicht', () => {
+    const rich = newColony(); rich.ore = 90; rich.goods = 80;
+    rich.planetNetwork = { connectedColonies: 1, seed: 1 };
+    const poor = newColony(); poor.ore = 2; poor.goods = 8;
+    poor.planetNetwork = { connectedColonies: 1, seed: 2 };
+    const flows = applyPlanetTrade([rich, poor], 1).flows;
+    expect(flows.length).toBeGreaterThan(0);
+    expect(rich.ore).toBeLessThan(90);
+    expect(poor.ore).toBeGreaterThan(2);
+    expect(poor.goods).toBeGreaterThan(8);
+    // Isoliert (kein Netz): keine Ströme, Bestände unverändert.
+    const a = newColony(); a.ore = 90; a.goods = 80;
+    const b = newColony(); b.ore = 2; b.goods = 8;
+    expect(applyPlanetTrade([a, b], 1).flows).toHaveLength(0);
+    expect(a.ore).toBe(90);
+    expect(b.ore).toBe(2);
   });
 
   it('Tor nach Abriss der Rand-Straße verschwindet (Gate-Status folgt Zustand)', () => {

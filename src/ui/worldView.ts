@@ -93,10 +93,23 @@ export class WorldView {
       }
     }
 
-    // Kolonie-Symbol am Landeplatz (Rhombus mit Kern; Flagge + Label bei
-    // ausreichender Zellgröße), unabhängig von Auswahl/Hover.
-    if (state.colonyTile !== null) {
-      const i = state.colonyTile;
+    // Kolonie-Symbole an den Landeplätzen (Rhombus mit Kern; Flagge + Label
+    // bei ausreichender Zellgröße), unabhängig von Auswahl/Hover.
+    // Mehrere Kolonien: aktive Kolonie mit Flagge/Label, übrige als Rhombus.
+    const colonyTiles: Array<{ tile: number; active: boolean }> = [];
+    const seenTiles = new Set<number>();
+    if (state.planetColonies?.length) {
+      for (const c of state.planetColonies) {
+        if (!seenTiles.has(c.tileIndex)) {
+          seenTiles.add(c.tileIndex);
+          colonyTiles.push({ tile: c.tileIndex, active: c.tileIndex === state.colonyTile });
+        }
+      }
+    }
+    if (state.colonyTile !== null && !seenTiles.has(state.colonyTile)) {
+      colonyTiles.push({ tile: state.colonyTile, active: true });
+    }
+    for (const { tile: i, active: isActive } of colonyTiles) {
       const cx = this.offX + (i % w + 0.5) * this.cell;
       const cy = this.offY + (Math.floor(i / w) + 0.5) * this.cell;
       const r = colonyMarkerRadius(this.cell);
@@ -117,8 +130,8 @@ export class WorldView {
       ctx.closePath();
       ctx.fillStyle = '#ffffff';
       ctx.fill();
-      if (r >= 9) {
-        // Flagge auf dem Rhombus
+      if (isActive && r >= 9) {
+        // Flagge auf dem Rhombus (nur aktive Kolonie)
         ctx.strokeStyle = '#e2e8f0';
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -134,7 +147,7 @@ export class WorldView {
         ctx.fill();
         ctx.lineWidth = 1;
       }
-      if (this.cell >= 12) {
+      if (isActive && this.cell >= 12) {
         ctx.font = '11px sans-serif';
         ctx.textAlign = 'left';
         ctx.fillStyle = 'rgba(0,0,0,0.65)';

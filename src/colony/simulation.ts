@@ -54,7 +54,7 @@ export interface ColonyState {
   /**
    * Interplanetare Anbindung dieser Kolonie (wird beim Laden/Landen nach
    * `planetNetwork.ts` gesetzt; fehlt in alten Spielständen). Feuert den
-   * Handels-Tick (s. `tickColony`).
+   * Versorgungs-Handel (`applyPlanetTrade` vor dem Tick, s. tickColony).
    */
   planetNetwork?: { connectedColonies: number; seed: number };
   nextBuildingId: number;
@@ -280,16 +280,10 @@ export function tickColony(s: ColonyState, local: LocalMap): TickReport {
     const members = components.get(componentOf.get(buildingId)!) ?? [];
     return members.some((id) => s.buildings.find((b) => b.id === id)?.type === 'MINE');
   };
-  // Interplanetare Routen (Tor-Anschlüsse): Kolonie mit Tor ist per
-  // Planetennetz mit anderen Tor-Kolonien verbunden (s. planetRoutes in
-  // planetNetwork.ts). Effekte im Tick: gelegentlicher Güterhandel mit
-  // befreundeten Kolonien (deterministisch aus Tick + Kolonie-Seed).
-  const planet = s.planetNetwork;
-  let tradeGoods = 0;
-  if (planet && planet.connectedColonies >= 1) {
-    const h = hashTick(planet.seed, s.tick);
-    if (h % 5 === 0) tradeGoods = 2 + (h % 3); // alle ~5 Tage: +2..4 Güter vom Handel
-  }
+  // Interplanetarer Handel läuft getrennt VOR dem Tick
+  // (`applyPlanetTrade` in planetNetwork.ts, mit eigenem Bericht);
+  // der Tick selbst meldet tradeGoods=0 (Felder/Netz bleiben global).
+  const tradeGoods = 0;
 
   let mined = 0;
   for (const b of s.buildings) {

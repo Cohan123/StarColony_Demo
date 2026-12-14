@@ -38,15 +38,36 @@ export interface SerializedWorld {
   rejectionLog: string[];
 }
 
+export interface ColonyRecord {
+  /** Welt-Tile-Index des Landeplatzes (eindeutig pro Welt). */
+  tileIndex: number;
+  local: LocalMap;
+  colony: ColonyState;
+}
+
 export interface GameState {
   version: 1;
   systemSeed: string;
   system: StarSystem;
   selectedPlanetId: number | null;
   world: SerializedWorld | null;
-  landingTileIndex: number | null;
-  local: LocalMap | null;
-  colony: ColonyState | null;
+  /** Alle gegründeten Kolonien dieser Welt (persistent, mehrere möglich). */
+  colonies: ColonyRecord[];
+  /** Index in `colonies[]` der aktuell geöffneten Kolonie (null = keine). */
+  activeColonyIndex: number | null;
+  // --- Legacy-Felder (v1-Einkolonien-Spielstände) ---
+  /** @deprecated durch `colonies[active].tileIndex` ersetzt; nur für Migration. */
+  landingTileIndex?: number | null;
+  /** @deprecated durch `colonies[active].local`; nur für Migration. */
+  local?: LocalMap | null;
+  /** @deprecated durch `colonies[active].colony`; nur für Migration. */
+  colony?: ColonyState | null;
+}
+
+/** Aktive Kolonie (oder null). */
+export function activeColony(state: GameState): ColonyRecord | null {
+  if (state.activeColonyIndex === null) return null;
+  return state.colonies[state.activeColonyIndex] ?? null;
 }
 
 export function newGame(systemSeed: string): GameState {
@@ -56,6 +77,8 @@ export function newGame(systemSeed: string): GameState {
     system: generateStarSystem(systemSeed),
     selectedPlanetId: null,
     world: null,
+    colonies: [],
+    activeColonyIndex: null,
     landingTileIndex: null,
     local: null,
     colony: null,
@@ -118,7 +141,12 @@ export function deserializeWorld(s: SerializedWorld): GeneratedWorld {
   return { ...world, stats: recomputeWorldStats(world) };
 }
 
-/** Erzeugt die Welt des gewählten Planeten deterministisch aus System-Seed. */
+/**
+ * Erzeugt die Welt des gewählten Planeten deterministisch aus System-Seed.
+ * Kolonien bleiben erhalten, wenn dieselbe Welt erneut betreten wird
+ * (gleicher Seed → gleiche Welt); bei anderem Planeten startet die Liste
+ * neu (Kolonien gehören zur Welt, in der sie gegründet wurden).
+ */
 export function enterPlanet(state: GameState, planetId: number): GeneratedWorld {
   const planet = state.system.planets.find((p) => p.id === planetId);
   if (!planet) throw new Error(`Planet ${planetId} existiert nicht`);
@@ -126,23 +154,48 @@ export function enterPlanet(state: GameState, planetId: number): GeneratedWorld 
   const params = planetToWorldParams(planet);
   const seedRaw = planetSeedString(state.systemSeed, planetId);
   const world = generateWorld(params, seedRaw);
-  state.world = serializeWorld(world, seedRaw);
-  state.landingTileIndex = null;
-  state.local = null;
-  state.colony = null;
+  const newWorld = serializeWorld(world, seedRaw);
+  const sameWorld = state.world?.seedRaw === newWorld.seedRaw;
+  state.world = newWorld;
+  if (!sameWorld) {
+    state.colonies = [];
+    state.activeColonyIndex = null;
+  } else if (!state.colonies.some((c) => c.tileIndex === state.activeColonyIndex)) {
+    // aktiver Zeiger bleibt gültig (Index-basiert), nichts zu tun
+  }
+  state.landingTileIndex = activeColony(state)?.tileIndex ?? null;
+  state.local = activeColony(state)?.local ?? null;
+  state.colony = activeColony(state)?.colony ?? null;
   return world;
 }
 
+/**
+ * Kolonie am Tile gründen (oder bestehende am selben Tile öffnen —
+ * idempotent, kein Überschreiben). Frühere Kolonien bleiben persistent.
+ * Danach Planetennetz auffrischen (Tor-Status aller Kolonien).
+ */
 export function landAt(state: GameState, tileIndex: number): LocalMap {
   if (!state.world) throw new Error('Keine Welt geladen');
   const world = deserializeWorld(state.world);
-  const local = expandLandingTile(world, tileIndex);
-  state.landingTileIndex = tileIndex;
-  state.local = local;
-  state.colony = newColony();
-  // Frische Kolonie: Tor-Status (noch keine Straßen) ins Planetennetz schreiben.
-  refreshPlanetNetwork([{ local, colony: state.colony }], world.seeds.world);
-  return local;
+  const existingIdx = state.colonies.findIndex((c) => c.tileIndex === tileIndex);
+  let record: ColonyRecord;
+  if (existingIdx >= 0) {
+    state.activeColonyIndex = existingIdx;
+    record = state.colonies[existingIdx];
+  } else {
+    const local = expandLandingTile(world, tileIndex);
+    record = { tileIndex, local, colony: newColony() };
+    state.colonies.push(record);
+    state.activeColonyIndex = state.colonies.length - 1;
+  }
+  state.landingTileIndex = record.tileIndex;
+  state.local = record.local;
+  state.colony = record.colony;
+  refreshPlanetNetwork(
+    state.colonies.map((c) => ({ local: c.local, colony: c.colony })),
+    world.seeds.world,
+  );
+  return record.local;
 }
 
 export function serializeGame(state: GameState): string {
@@ -153,5 +206,25 @@ export function deserializeGame(json: string): GameState {
   const parsed = JSON.parse(json) as GameState;
   if (parsed.version !== 1) throw new Error(`Unbekannte Speicher-Version: ${(parsed as { version?: unknown }).version}`);
   if (!parsed.systemSeed || !parsed.system) throw new Error('Ungültiger Spielstand: System fehlt');
+  if (!Array.isArray(parsed.colonies)) parsed.colonies = [];
+  if (parsed.activeColonyIndex === undefined) parsed.activeColonyIndex = null;
+  // v1-Einkolonien-Stand migrieren: legacy-Felder -> colonies[0].
+  if (!parsed.colonies.length && parsed.local && parsed.colony && typeof parsed.landingTileIndex === 'number') {
+    parsed.colonies = [{
+      tileIndex: parsed.landingTileIndex,
+      local: parsed.local,
+      colony: parsed.colony,
+    }];
+    parsed.activeColonyIndex = 0;
+  }
+  syncLegacyFields(parsed);
   return parsed;
+}
+
+/** Legacy-Felder auf die aktive Kolonie zeigen lassen (UI/Rückwärtskompat). */
+export function syncLegacyFields(state: GameState): void {
+  const active = activeColony(state);
+  state.landingTileIndex = active?.tileIndex ?? null;
+  state.local = active?.local ?? null;
+  state.colony = active?.colony ?? null;
 }
