@@ -23,7 +23,7 @@ import { decorForCell, hash01, landscapeProfile, type DecorKind } from './ui/lan
 import { levelLabel, topLevelForTile } from './ui/zlevels';
 import { arrowPanDelta, speedIntervalMs } from './ui/camera';
 import { oreTierFor, ORE_TIER_LABELS_DE } from './ui/resources';
-import { refreshPlanetNetwork, planetRoutes, gateAnchors, applyPlanetTrade, type PlanetColony } from './planet/planetNetwork';
+import { refreshPlanetNetwork, planetRoutes, gateAnchors, applyPlanetTrade, planetHasColonyCenter, type PlanetColony } from './planet/planetNetwork';
 import { hasRoadPath } from './ui/vehicles';
 
 type ViewName = 'system' | 'world' | 'colony';
@@ -453,6 +453,12 @@ class App {
         return;
       }
       const btype = this.tool as BuildingType; // ROAD/DEMOLISH/ROUTE sind oben behandelt
+      // Koloniezentrum: nur EINMAL pro Planet (alle Kolonien dieser Welt)
+      if (btype === 'COLONY_CENTER' && planetHasColonyCenter(this.state.colonies)) {
+        this.colonyMsg = 'Es gibt bereits ein Koloniezentrum auf diesem Planeten (Hauptstadt) — pro Planet nur eines.';
+        this.refresh();
+        return;
+      }
       {
         const def = BUILDING_DEFS[btype];
         const cells = footprintCells(btype, cell.x, cell.y);
@@ -484,6 +490,7 @@ class App {
       case 'MINE_NEEDS_ORE': return 'Mine braucht Erzreichtum ≥ 40';
       case 'INSUFFICIENT_ORE': return 'nicht genug Erz';
       case 'INSUFFICIENT_GOODS': return 'nicht genug Güter';
+      case 'COLONY_CENTER_EXISTS': return 'Koloniezentrum existiert bereits (hier oder in einer anderen Kolonie dieses Planeten)';
       default: return e;
     }
   }
@@ -687,6 +694,7 @@ class App {
       this.colonyView.draw(this.ctx, this.state.local, this.state.colony ?? null, {
         hoverCell: this.hoverCell, selectedTool: this.tool, showResourceOverlay: this.showResourceOverlay,
         timeSec: performance.now() / 1000, routeSource: this.routeSourceCell,
+        colonyCenterExists: planetHasColonyCenter(this.state.colonies),
       });
     }
   }
@@ -862,7 +870,7 @@ class App {
         const pcs = this.planetColonies();
         if (!pcs.length) return '';
         const routes = planetRoutes(pcs, w.fields.width, w.fields.height);
-        const lines = pcs.map((c) => `<div class="legend"><span class="sw" style="background:#22d3ee"></span>Kolonie ${c.index + 1} · Tile (${c.tileX}, ${c.tileY}) · ${c.gate ? `Tor ${c.gate.count} Zellen · Routen: ${c.routePartners.length}` : 'kein Tor'} <button data-open-colony="${c.index}">Öffnen</button></div>`).join('');
+        const lines = pcs.map((c) => `<div class="legend"><span class="sw" style="background:#22d3ee"></span>Kolonie ${c.index + 1}${c.isCapital ? ' ★ Hauptstadt' : ' (Außenposten)'} · Tile (${c.tileX}, ${c.tileY}) · ${c.gate ? `Tor ${c.gate.count} Zellen · Routen: ${c.routePartners.length}` : 'kein Tor'} <button data-open-colony="${c.index}">Öffnen</button></div>`).join('');
         return `<h3>Kolonien & Planetennetz</h3>${lines}${routes.length ? `<p>${routes.length} Handelsroute(n) aktiv — Tor-Kolonien tauschen Erz/Güter im Versorgungsnetz (Tag-Tick).</p>` : '<p>Keine Routen: Straße einer Kolonie bis an den lokalen Kartenrand bauen (Tor), dann mit weiteren Tor-Kolonien verbinden.</p>'}`;
       })()}
       <label><input id="chk-suit" type="checkbox" ${this.showSuitability ? 'checked' : ''} /> Eignungs-Overlay</label>
@@ -985,7 +993,7 @@ class App {
       lp.hasRiver && 'Fluss', lp.hasLake && 'See', lp.hasOcean && 'Ozean',
     ].filter(Boolean).join(', ') || '—';
     const tools: Array<{ id: Tool; label: string; sub: string }> = [
-      ...(['MINE', 'FACTORY', 'POWER_PLANT', 'STORAGE', 'HABITAT', 'HYDROPONICS', 'LOGISTICS_HUB'] as BuildingType[]).map((t) => ({
+      ...(['COLONY_CENTER', 'MINE', 'FACTORY', 'POWER_PLANT', 'STORAGE', 'HABITAT', 'HYDROPONICS', 'LOGISTICS_HUB'] as BuildingType[]).map((t) => ({
         id: t as Tool,
         label: BUILDING_DEFS[t].labelDe,
         sub: `${BUILDING_DEFS[t].costOre} Erz · ${BUILDING_DEFS[t].costGoods} Güter · ${BUILDING_DEFS[t].footprintW}×${BUILDING_DEFS[t].footprintH}`,

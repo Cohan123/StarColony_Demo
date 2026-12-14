@@ -45,15 +45,15 @@ describe('Hydroponik & Nahrung', () => {
     const c = newColony(); // pop 6, food 30
     expect(placeBuilding(c, local, 'POWER_PLANT', 0, 0).ok).toBe(true);   // 0..3
     expect(placeBuilding(c, local, 'HYDROPONICS', 5, 0).ok).toBe(true);   // 5..7, Lücke x=4
-    // isoliert: Tick -> nur Verzehr -6
+    // isoliert: Tick -> nur Außenposten-Basis (+1, kein Koloniezentrum) - Verzehr 6
     let rep = tickColony(c, local);
-    expect(rep.foodProduced).toBe(0);
-    expect(foodOf(c)).toBe(24);
+    expect(rep.foodProduced).toBe(1);
+    expect(foodOf(c)).toBe(25);
     // Straße x=4,y=0..0 schließen (berührt beide)
     roadRow(c, local, 0, 4, 4);
     rep = tickColony(c, local);
-    expect(rep.foodProduced).toBe(HYDRO_FOOD_PER_DAY);
-    expect(foodOf(c)).toBe(24 + HYDRO_FOOD_PER_DAY - 6);
+    expect(rep.foodProduced).toBe(HYDRO_FOOD_PER_DAY + 1); // Hydro + Außenposten-Basis
+    expect(foodOf(c)).toBe(25 + HYDRO_FOOD_PER_DAY + 1 - 6);
   });
 
   it('Hungern: ohne Nahrung Rückgang der Bevölkerung um 1/Tag', () => {
@@ -61,7 +61,7 @@ describe('Hydroponik & Nahrung', () => {
     const c = newColony();
     c.food = 0; c.population = 6;
     const rep = tickColony(c, local);
-    expect(rep.foodEaten).toBe(0);
+    expect(rep.foodEaten).toBe(1); // nur die Außenposten-Basis (+1) ist da, wird aufgegessen
     expect(rep.populationDelta).toBe(-1);
     expect(c.population).toBe(5);
   });
@@ -94,8 +94,8 @@ describe('Hydroponik & Nahrung', () => {
     const bal = dailyBalance(c, local, 0, 0);
     // Erz: Mine 50/25=2 (+) ; keine Fabrik
     expect(bal.ore).toBe(2);
-    // Nahrung: Hydro 6 - Essen 7 (Pop 7) = -1
-    expect(bal.food).toBe(-1);
+    // Nahrung: Hydro 6 + Außenposten-Basis 1 - Essen 7 (Pop 7) = 0
+    expect(bal.food).toBe(0);
     // Energie: Kraftwerk 12 - Mine 2 - Hydro 2 = +8
     expect(bal.energy).toBe(8);
     // ohne Mutation
@@ -104,8 +104,8 @@ describe('Hydroponik & Nahrung', () => {
     const bal2 = dailyBalance(c, local, -5, -1);
     expect(bal2.ore).toBe(-3);
     expect(bal2.goods).toBeLessThanOrEqual(-1);
-    // Ohne Hydroponik-Verbindung (Straße weg) fällt Nahrung auf -Essen (Pop 7)
+    // Ohne Hydroponik-Verbindung (Straße weg): nur Basis +1 - Essen 7 = -6
     c.roads = c.roads.filter((r) => !(r.x === 5 && r.y === 1));
-    expect(dailyBalance(c, local, 0, 0).food).toBe(-7);
+    expect(dailyBalance(c, local, 0, 0).food).toBe(-6);
   });
 });

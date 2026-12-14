@@ -9,7 +9,12 @@
  */
 import type { LocalMap } from '../local/localMap';
 
-export type BuildingType = 'MINE' | 'FACTORY' | 'POWER_PLANT' | 'STORAGE' | 'HABITAT' | 'HYDROPONICS' | 'LOGISTICS_HUB';
+export type BuildingType = 'MINE' | 'FACTORY' | 'POWER_PLANT' | 'STORAGE' | 'HABITAT' | 'HYDROPONICS' | 'LOGISTICS_HUB' | 'COLONY_CENTER';
+
+/** Nahrungsertrag des Koloniezentrums (Hauptstadt, nur 1× pro Planet). */
+export const CAPITAL_FOOD_PER_DAY = 2;
+/** Nahrungsertrag je Außenposten-Kolonie (jede Kolonie ohne Koloniezentrum). */
+export const OUTPOST_FOOD_PER_DAY = 1;
 
 /** Handels-Richtung einer Kolonie (nur per Logistikzentrum änderbar, s. planetNetwork). */
 export interface RoutingPolicy {
@@ -61,7 +66,17 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
   HABITAT: { type: 'HABITAT', labelDe: 'Wohnhaus', costOre: 12, costGoods: 8, energyUse: 1, energyProduce: 0, foodProduce: 0, populationUse: 0, storageBonus: 0, housing: 10, footprintW: 1, footprintH: 1, description: 'Bietet 10 Kolonisten Wohnraum (passiv).' },
   HYDROPONICS: { type: 'HYDROPONICS', labelDe: 'Hydroponik', costOre: 18, costGoods: 8, energyUse: 2, energyProduce: 0, foodProduce: HYDRO_FOOD_PER_DAY, populationUse: 3, storageBonus: 0, housing: 0, footprintW: 3, footprintH: 2, description: `Erzeugt ${HYDRO_FOOD_PER_DAY} Nahrung/Tag (3×2 Gewächshaus, braucht Straßenverbindung und 3 Personal). Bevölkerung isst 1 Nahrung/Tag.` },
   LOGISTICS_HUB: { type: 'LOGISTICS_HUB', labelDe: 'Logistikzentrum', costOre: 30, costGoods: 15, energyUse: 3, energyProduce: 0, foodProduce: 0, populationUse: 2, storageBonus: 0, housing: 0, footprintW: 4, footprintH: 4, description: 'Steuert den interplanetaren Handel: Export/Import je Ressource (Erz/Güter) einstellbar, verdoppelt die Versandkapazität je Route (braucht 2 Personal). Ohne besetztes Zentrum gelten die Standard-Richtlinien in Basis-Kapazität.' },
+  COLONY_CENTER: { type: 'COLONY_CENTER', labelDe: 'Koloniezentrum', costOre: 20, costGoods: 10, energyUse: 1, energyProduce: 0, foodProduce: 0, populationUse: 0, storageBonus: 0, housing: 0, footprintW: 3, footprintH: 3, description: 'Gründungskern und Hauptstadt des Planeten (nur 1× pro Planet, passiv ohne Personal): +2 Nahrung/Tag. Jede weitere Kolonie desselben Planeten gilt als Außenposten (+1 Nahrung/Tag). Traditionell das erste Gebäude nach der Gründung.' },
 };
+
+export function hasColonyCenter(s: ColonyState): boolean {
+  return s.buildings.some((b) => b.type === 'COLONY_CENTER');
+}
+
+/** Passive Nahrungsbasis einer Kolonie: Hauptstadt +2, Außenposten +1 (unabhängig von Straßen/Personal). */
+export function passiveFoodBonus(s: ColonyState): number {
+  return hasColonyCenter(s) ? CAPITAL_FOOD_PER_DAY : OUTPOST_FOOD_PER_DAY;
+}
 
 export function hasLogisticsHub(s: ColonyState): boolean {
   return s.buildings.some((b) => b.type === 'LOGISTICS_HUB');
@@ -69,7 +84,7 @@ export function hasLogisticsHub(s: ColonyState): boolean {
 
 /** Personal-Zuteilung: Backbone zuerst (Energie/Nahrung), dann Förderung/Produktion/Logistik. */
 const STAFF_PRIORITY: Record<BuildingType, number> = {
-  POWER_PLANT: 0, HYDROPONICS: 1, MINE: 2, FACTORY: 3, LOGISTICS_HUB: 4, STORAGE: 5, HABITAT: 6,
+  POWER_PLANT: 0, HYDROPONICS: 1, MINE: 2, FACTORY: 3, LOGISTICS_HUB: 4, STORAGE: 5, HABITAT: 6, COLONY_CENTER: 6,
 };
 
 /**
@@ -330,7 +345,7 @@ export function energyBalance(s: ColonyState): { produced: number; used: number;
 
 export type PlacementError =
   | 'OUT_OF_BOUNDS' | 'OCCUPIED' | 'WATER' | 'INSUFFICIENT_ORE'
-  | 'INSUFFICIENT_GOODS' | 'MINE_NEEDS_ORE';
+  | 'INSUFFICIENT_GOODS' | 'MINE_NEEDS_ORE' | 'COLONY_CENTER_EXISTS';
 
 export type PlacementResult =
   | { ok: true; building: PlacedBuilding }
@@ -364,6 +379,7 @@ export function validatePlacement(
   if (x < 0 || y < 0 || x + def.footprintW > local.width || y + def.footprintH > local.height) {
     return 'OUT_OF_BOUNDS';
   }
+  if (type === 'COLONY_CENTER' && hasColonyCenter(s)) return 'COLONY_CENTER_EXISTS';
   const cells = footprintCells(type, x, y);
   if (cells.some((c) => buildingAtCell(s, c.x, c.y))) return 'OCCUPIED';
   if (cells.some((c) => local.tiles[c.y * local.width + c.x].water !== 'NONE')) return 'WATER';
@@ -468,7 +484,7 @@ export function tickColony(s: ColonyState, local: LocalMap): TickReport {
 
   // Nahrung: Hydroponik (verbunden) erzeugt, Bevölkerung isst 1/Kopf/Tag.
   // Ohne genug Nahrung: kein Wachstum und Rückgang um 1 (Hungern).
-  let foodProduced = 0;
+  let foodProduced = passiveFoodBonus(s); // Hauptstadt +2 / Außenposten +1 (passiv)
   for (const b of s.buildings) {
     if (b.type !== 'HYDROPONICS' || !connected.has(b.id) || !staffed.has(b.id)) continue;
     foodProduced += BUILDING_DEFS.HYDROPONICS.foodProduce;
@@ -529,9 +545,9 @@ export function dailyBalance(
   const growthGoods = (
     s.buildings.some((b) => b.type === 'HABITAT' && connected.has(b.id))
     && s.population < housingCapacity(s) && s.goods + produced + tradeGoodsDelta >= 1
-      && foodOf(s) + connectedFood(s, connected, staffed) > s.population * FOOD_PER_COLONIST
+      && foodOf(s) + connectedFood(s, connected, staffed) + passiveFoodBonus(s) > s.population * FOOD_PER_COLONIST
   ) ? 1 : 0;
-  const foodProd = connectedFood(s, connected, staffed);
+  const foodProd = connectedFood(s, connected, staffed) + passiveFoodBonus(s);
   const eaten = Math.min(foodOf(s) + foodProd, s.population * FOOD_PER_COLONIST);
   return {
     ore: mined + tradeOre - factoryOre,

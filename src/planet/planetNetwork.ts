@@ -51,6 +51,13 @@ export interface PlanetColony {
   gate: GateInfo | null;
   /** Mit dieser Kolonie verbundene andere Kolonien (Routen-Partner). */
   routePartners: number[];
+  /** Enthält das Koloniezentrum (Hauptstadt des Planeten). */
+  isCapital: boolean;
+}
+
+/** Gibt es auf diesem Planeten bereits ein Koloniezentrum (in irgendeiner Kolonie)? */
+export function planetHasColonyCenter(colonies: Array<{ colony: ColonyState | null }>): boolean {
+  return colonies.some((c) => c.colony?.buildings.some((b) => b.type === 'COLONY_CENTER'));
 }
 
 export interface PlanetRoute {
@@ -116,6 +123,7 @@ export function refreshPlanetNetwork(colonies: Array<{ local: LocalMap | null; c
       tileY: entry.local!.parentTileY,
       gate,
       routePartners: partners,
+      isCapital: entry.colony?.buildings.some((b) => b.type === 'COLONY_CENTER') ?? false,
     });
   });
   for (const c of result) {

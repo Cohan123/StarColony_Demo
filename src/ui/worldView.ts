@@ -99,20 +99,20 @@ export class WorldView {
     // Kolonie-Symbole an den Landeplätzen (Rhombus mit Kern; Flagge + Label
     // bei ausreichender Zellgröße), unabhängig von Auswahl/Hover.
     // Mehrere Kolonien: aktive Kolonie mit Flagge/Label, übrige als Rhombus.
-    const colonyTiles: Array<{ tile: number; active: boolean }> = [];
+    const colonyTiles: Array<{ tile: number; active: boolean; capital: boolean }> = [];
     const seenTiles = new Set<number>();
     if (state.planetColonies?.length) {
       for (const c of state.planetColonies) {
         if (!seenTiles.has(c.tileIndex)) {
           seenTiles.add(c.tileIndex);
-          colonyTiles.push({ tile: c.tileIndex, active: c.tileIndex === state.colonyTile });
+          colonyTiles.push({ tile: c.tileIndex, active: c.tileIndex === state.colonyTile, capital: c.isCapital });
         }
       }
     }
     if (state.colonyTile !== null && !seenTiles.has(state.colonyTile)) {
-      colonyTiles.push({ tile: state.colonyTile, active: true });
+      colonyTiles.push({ tile: state.colonyTile, active: true, capital: false });
     }
-    for (const { tile: i, active: isActive } of colonyTiles) {
+    for (const { tile: i, active: isActive, capital: isCapitalColony } of colonyTiles) {
       const cx = this.offX + (i % w + 0.5) * this.cell;
       const cy = this.offY + (Math.floor(i / w) + 0.5) * this.cell;
       const r = colonyMarkerRadius(this.cell);
@@ -148,6 +148,25 @@ export class WorldView {
         ctx.lineTo(cx, cy - r * 1.26);
         ctx.closePath();
         ctx.fill();
+        ctx.lineWidth = 1;
+      }
+      if (isCapitalColony) {
+        // Goldstern über der Hauptstadt
+        const sx2 = cx, sy2 = cy - r * 1.7;
+        const sr2 = Math.max(2.5, r * 0.42);
+        ctx.fillStyle = '#f9a825';
+        ctx.beginPath();
+        for (let k = 0; k < 10; k++) {
+          const ang = -Math.PI / 2 + (k * Math.PI) / 5;
+          const rr = k % 2 === 0 ? sr2 : sr2 * 0.45;
+          const px2 = sx2 + Math.cos(ang) * rr, py2 = sy2 + Math.sin(ang) * rr;
+          if (k === 0) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.lineWidth = 0.75;
+        ctx.stroke();
         ctx.lineWidth = 1;
       }
       if (isActive && this.cell >= 12) {

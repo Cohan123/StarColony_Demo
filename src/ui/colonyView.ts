@@ -27,6 +27,8 @@ export interface ColonyViewState {
   timeSec: number;
   /** Gewählte Quell-Gebäudezelle beim manuellen Routen-Anlegen (Highlight). */
   routeSource: { x: number; y: number } | null;
+  /** Planetweit existiert schon ein Koloniezentrum (Geisterbild für COLONY_CENTER). */
+  colonyCenterExists: boolean;
 }
 
 /**
@@ -222,7 +224,8 @@ export class ColonyView {
         const cells = footprintCells(type, hx, hy);
         const inBounds = hx >= 0 && hy >= 0 && hx + def.footprintW <= w && hy + def.footprintH <= h;
         const levelOk = inBounds && cells.every((c) => tops[c.y * w + c.x] === level);
-        const valid = inBounds && levelOk && canPlaceBuilding(colony, local, type, hx, hy);
+        const planetUnique = !(type === 'COLONY_CENTER' && state.colonyCenterExists);
+        const valid = inBounds && levelOk && planetUnique && canPlaceBuilding(colony, local, type, hx, hy);
         const gx = this.offX + hx * this.cell, gy = this.offY + hy * this.cell;
         const gw2 = def.footprintW * this.cell, gh2 = def.footprintH * this.cell;
         ctx.fillStyle = valid ? 'rgba(124,252,154,0.16)' : 'rgba(255,90,90,0.16)';
@@ -248,7 +251,7 @@ export class ColonyView {
       // NACH den Gebäuden zeichnen, sonst malt die Gebäude-Grafik es zu.
       const staffedSet = staffedBuildingIds(colony);
       for (const b of colony.buildings) {
-        const needsRoad = b.type !== 'POWER_PLANT' && b.type !== 'STORAGE' && b.type !== 'LOGISTICS_HUB';
+        const needsRoad = b.type !== 'POWER_PLANT' && b.type !== 'STORAGE' && b.type !== 'LOGISTICS_HUB' && b.type !== 'COLONY_CENTER';
         const needsWorkers = BUILDING_DEFS[b.type].populationUse > 0;
         if (!needsRoad && !needsWorkers) continue;
         const unstaffed = needsWorkers && !staffedSet.has(b.id);
@@ -589,6 +592,50 @@ function drawBuildingArt(ctx: CanvasRenderingContext2D, b: PlacedBuilding, px: n
       frect(ctx, X(0.42), Y(0.8), w * 0.16, h * 0.15, '#37474f');
       frect(ctx, X(0.45), Y(0.8), w * 0.1, h * 0.03, '#22d3ee');
       blob(ctx, X(0.5), Y(0.22), Math.max(1, w * 0.03), '#22d3ee'); // Antennen-Spitze
+      break;
+    }
+    case 'COLONY_CENTER': {
+      // Top-Down Koloniezentrum (Hauptstadt): achteckige Kommandoplattform,
+      // große Kuppel mit Goldring + Lichtreflex, Antennenmast mit Leuchte,
+      // Eckpylonen und Nord/Süd-Andockpads.
+      basePad(ctx, X(0.02), Y(0.02), w * 0.96, h * 0.96);
+      const ccx = X(0.5), ccy = Y(0.5);
+      // Achteck-Ringfundament
+      ctx.fillStyle = '#546e7a';
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 + Math.PI / 8;
+        const px2 = ccx + Math.cos(a) * w * 0.38;
+        const py2 = ccy + Math.sin(a) * w * 0.38;
+        if (i === 0) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2);
+      }
+      ctx.closePath(); ctx.fill();
+      // Kuppel mit Goldring
+      blob(ctx, ccx, ccy, w * 0.3, '#90a4ae');
+      fring(ctx, ccx, ccy, w * 0.3, '#f9a825', Math.max(1, w * 0.02));
+      fring(ctx, ccx, ccy, w * 0.22, '#607d8b', Math.max(1, w * 0.012));
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.ellipse(ccx - w * 0.07, ccy - w * 0.09, w * 0.11, h * 0.07, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      // Zentraler Mast mit Leuchtspitze
+      blob(ctx, ccx, ccy, w * 0.07, '#263238');
+      blob(ctx, ccx, ccy, Math.max(1, w * 0.028), '#22d3ee');
+      ctx.strokeStyle = 'rgba(34,211,238,0.5)';
+      ctx.lineWidth = Math.max(1, w * 0.008);
+      ctx.beginPath(); ctx.arc(ccx, ccy, w * 0.13, -0.7, 0.8); ctx.stroke();
+      ctx.lineWidth = 1;
+      // Eckpylonen mit Cyan-Lichtern
+      for (const [fx, fy] of [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]] as const) {
+        frect(ctx, X(fx - 0.045), Y(fy - 0.045), w * 0.09, h * 0.09, '#37474f');
+        blob(ctx, X(fx), Y(fy), Math.max(1, w * 0.02), '#22d3ee');
+      }
+      // Andockpads Nord/Süd (Landemarkierung)
+      for (const fy of [0.04, 0.88]) {
+        frect(ctx, X(0.38), Y(fy), w * 0.24, h * 0.08, '#263238');
+        frect(ctx, X(0.47), Y(fy + 0.02), w * 0.06, h * 0.04, '#f9a825');
+      }
       break;
     }
     case 'LOGISTICS_HUB': {

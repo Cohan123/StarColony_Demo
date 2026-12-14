@@ -90,6 +90,14 @@ Die Kopfzeile zeigt je Ressource Bestand **und Tagesbilanz**
 Versorgungsnetzes). Auch im Kolonie-Panel als „Tagesbilanz
 (ohne Handel)“.
 
+Das **Koloniezentrum** (3×3, passiv) ist das Gründungsgebäude und
+Hauptstadt — es darf pro Planet **nur einmal** gebaut werden
+(planetweite Prüfung inkl. Geisterbild-Rot + Meldung) und gibt
+**+2 Nahrung/Tag** passiv. Jede andere Kolonie desselben Planeten
+gilt als **Außenposten** mit **+1 Nahrung/Tag** passiv. Auf der
+Weltkarte trägt die Hauptstadt einen Goldstern; Panel/Pulldown
+beschriften Hauptstadt bzw. Außenposten.
+
 Mehrere Kolonien pro Welt sind **persistent**: Jede Landung an einem
 neuen Tile gründet eine eigene Kolonie (eigene lokale Karte + Zustand),
 Landung am selben Tile öffnet sie wieder — nichts wird überschrieben.
