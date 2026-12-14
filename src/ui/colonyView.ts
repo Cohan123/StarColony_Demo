@@ -11,6 +11,7 @@ import { GridCamera } from './camera';
 import {
   clampLevel, defaultLevel, levelLabel, topLevelForTile, undergroundKind, cellVisibility,
 } from './zlevels';
+import { gateAnchors } from '../planet/planetNetwork';
 import { oreTierFor, ORE_TIER_COLORS, type OreTier } from './resources';
 
 // Gebäude haben echte Grundflächen (Mine 2×2, Fabrik/Kraftwerk/Lager 4×4,
@@ -111,6 +112,15 @@ export class ColonyView {
         if (!showSurface(i) || !roadSet.has(`${t.x},${t.y}`)) continue;
         const px = this.offX + t.x * this.cell, py = this.offY + t.y * this.cell;
         drawRoadCell(ctx, t.x, t.y, px, py, this.cell, roadSet, footprintSet, local.parentTileIndex);
+      }
+      // Tor-Anschlüsse: Straßen am Kartenrand = Anschlussstelle zur
+      // Planetenoberfläche (cyan Pfeilring je Rand-Zelle).
+      const gate = gateAnchors(local, colony);
+      if (gate) {
+        for (const g of gate.cells) {
+          const px = this.offX + g.x * this.cell, py = this.offY + g.y * this.cell;
+          drawGateMarker(ctx, g.x, g.y, px, py, this.cell, local.width, local.height);
+        }
       }
     }
 
@@ -574,6 +584,31 @@ function drawRoadCell(
   }
   // Kantenlicht oben (subtile 3D-Kante)
   frect(ctx, px, py, s, Math.max(1, s * 0.06), 'rgba(255,255,255,0.10)');
+}
+
+/** Tor-Marker an einer Rand-Straßenzelle: Cyan-Ring + Pfeil nach außen. */
+function drawGateMarker(
+  ctx: CanvasRenderingContext2D, gx: number, gy: number,
+  px: number, py: number, s: number, mapW: number, mapH: number,
+): void {
+  const cx = px + s / 2, cy = py + s / 2;
+  const r = s * 0.34;
+  fring(ctx, cx, cy, r, '#22d3ee', Math.max(1, s * 0.06));
+  // Pfeil in die Rand-Richtung (außen)
+  let dx = 0, dy = 0;
+  if (gx === 0) dx = -1; else if (gx === mapW - 1) dx = 1;
+  if (gy === 0) dy = -1; else if (gy === mapH - 1) dy = 1;
+  if (dx === 0 && dy === 0) return;
+  const len = Math.hypot(dx, dy) || 1;
+  dx /= len; dy /= len;
+  ctx.fillStyle = '#22d3ee';
+  ctx.beginPath();
+  ctx.moveTo(cx + dx * r * 0.55, cy + dy * r * 0.55);
+  ctx.lineTo(cx + dx * r * 1.5 - dy * r * 0.45, cy + dy * r * 1.5 + dx * r * 0.45);
+  ctx.lineTo(cx + dx * r * 1.5 + dy * r * 0.45, cy + dy * r * 1.5 - dx * r * 0.45);
+  ctx.closePath();
+  ctx.fill();
+  blob(ctx, cx, cy, Math.max(1, s * 0.07), '#cffafe');
 }
 
 /** Warn-Dreieck für Gebäude ohne Straßenverbindung. */

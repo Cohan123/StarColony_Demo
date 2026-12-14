@@ -20,6 +20,7 @@ import { loadTilesets } from './ui/tileset';
 import { decorForCell, hash01, landscapeProfile, type DecorKind } from './ui/landscape';
 import { levelLabel, topLevelForTile } from './ui/zlevels';
 import { oreTierFor, ORE_TIER_LABELS_DE } from './ui/resources';
+import { refreshPlanetNetwork, planetRoutes, gateAnchors, type PlanetColony } from './planet/planetNetwork';
 
 type ViewName = 'system' | 'world' | 'colony';
 type Tool = BuildingType | 'ROAD' | 'DEMOLISH';
@@ -490,7 +491,7 @@ class App {
   private doTick(): void {
     if (!this.state.local || !this.state.colony) return;
     const report = tickColony(this.state.colony, this.state.local);
-    this.colonyMsg = `Tag ${this.state.colony.tick}: +${report.minedOre} Erz, +${report.producedGoods} Güter, Energie ${report.energyNet >= 0 ? '+' : ''}${report.energyNet}, ${report.connectedBuildings} Gebäude verbunden.`;
+    this.colonyMsg = `Tag ${this.state.colony.tick}: +${report.minedOre} Erz, +${report.producedGoods} Güter${report.tradeGoods > 0 ? `, +${report.tradeGoods} Handel` : ''}, Energie ${report.energyNet >= 0 ? '+' : ''}${report.energyNet}, ${report.connectedBuildings} Gebäude verbunden.`;
     this.updateResourceBar();
     this.renderPanel();
   }
@@ -512,6 +513,15 @@ class App {
 
   // ---------- Zeichnen / Panels ----------
 
+  /** Kolonien des Spielstands für Routen/Gate-Status (frisch aus State abgeleitet). */
+  private planetColonies(): PlanetColony[] {
+    if (!this.state.local || !this.state.colony) return [];
+    const seed = this.world?.seeds.world ?? 0;
+    return refreshPlanetNetwork(
+      [{ local: this.state.local, colony: this.state.colony }], seed,
+    );
+  }
+
   private refresh(): void {
     this.updateNav();
     this.updateResourceBar();
@@ -530,6 +540,7 @@ class App {
         this.worldView.draw(this.ctx, this.world, {
           selectedTile: this.selectedTile, hoverTile: this.hoverTile, showSuitability: this.showSuitability,
           colonyTile: this.state.colony ? this.state.landingTileIndex : null,
+          planetColonies: this.planetColonies(),
         });
       }
     } else if (this.view === 'colony' && this.state.local) {
@@ -661,6 +672,14 @@ class App {
       <h2>Planet ${this.state.system.planets[this.state.selectedPlanetId ?? 0]?.name ?? ''} — Landeplatz wählen</h2>
       <p>Wie das Embark-System: Fahre über die Karte, um Klima, Gelände und Ressourcen eines Tiles zu prüfen, klicke zur Auswahl. Grün = Eignung.</p>
       ${this.state.colony && this.state.landingTileIndex !== null ? `<p>◈ Deine Kolonie steht an Tile (${this.state.landingTileIndex % w.fields.width}, ${Math.floor(this.state.landingTileIndex / w.fields.width)}) — Cyan-Symbol auf der Karte. Erneutes Landen an einem anderen Tile setzt die Kolonie zurück.</p>` : ''}
+      ${(() => {
+        const pcs = this.planetColonies();
+        if (!pcs.length) return '';
+        const routes = planetRoutes(pcs, w.fields.width, w.fields.height);
+        const gated = pcs.filter((c) => c.gate !== null);
+        const lines = gated.map((c) => `<div class="legend"><span class="sw" style="background:#22d3ee"></span>Kolonie ${c.index + 1} · Tor ${c.gate!.count} Zellen · Routen: ${c.routePartners.length}</div>`).join('');
+        return `<h3>Planetennetz</h3>${lines || '<p>Keine Tor-Anschlüsse: Straße bis an den lokalen Kartenrand bauen.</p>'}${routes.length ? `<p>${routes.length} Handelsroute(n) aktiv — verbundene Kolonien handeln (Güter-Bonus im Tag-Tick).</p>` : ''}`;
+      })()}
       <label><input id="chk-suit" type="checkbox" ${this.showSuitability ? 'checked' : ''} /> Eignungs-Overlay</label>
       <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>
       <p>Mausrad oder Strg+Mausrad = Zoom, Ziehen = Schwenken, Doppelklick = zurücksetzen.</p>
@@ -763,6 +782,9 @@ class App {
         ${lp.volcanic ? '<span class="k">Geprägt</span><span class="v">vulkanisch (Basalt, Kristalle)</span>' : ''}
       </div>
       <p>Baum-, Fels- und Kristall-Deko folgt den Feldern dieses Landeplatzes (Regen/Temperatur/Höhe/Erz je Zelle).</p>
+      <div class="kv">
+        <span class="k">Tor-Anschluss</span><span class="v">${(() => { const g = this.state.local && this.state.colony ? gateAnchors(this.state.local, this.state.colony) : null; return g ? `${g.count} Rand-Zelle(n) — Route aktiv` : 'kein Tor: Straße an den Kartenrand führen'; })()}</span>
+      </div>
       <div class="row"><button id="btn-level-down">Ebene ↓</button><span id="level-readout">${levelLabel(this.colonyView.getLevel())}</span><button id="btn-level-up">Ebene ↑</button></div>
       <p>Ebenen wie in DF: Mausrad blättert (−3…+5), darunter Gestein mit Erz/Aquifer, darüber Himmel. Bauen nur auf der Oberflächen-Ebene der Zelle.</p>
       <div class="row"><button id="btn-zoom-out">Zoom −</button><button id="btn-zoom-in">Zoom +</button><button id="btn-zoom-reset">Ansicht zurücksetzen</button></div>

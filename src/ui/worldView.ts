@@ -3,6 +3,7 @@ import type { GeneratedWorld } from '../worldgen/generator';
 import { landingSuitability } from '../local/localMap';
 import { drawTerrainTiles, stackForBiome, WATER_STACK } from './tileset';
 import { GridCamera } from './camera';
+import { planetRoutes, type PlanetColony } from '../planet/planetNetwork';
 
 export interface WorldViewState {
   selectedTile: number | null;
@@ -10,6 +11,8 @@ export interface WorldViewState {
   showSuitability: boolean;
   /** Tile der gegründeten Kolonie (Symbol auf der Karte) oder null. */
   colonyTile: number | null;
+  /** Alle Kolonien des Spielstands (Routen + Torstationen). */
+  planetColonies?: PlanetColony[];
 }
 
 /** Halbe Größe des Kolonie-Symbols in Canvas-Px: sichtbar auch bei 4px-Zellen, gedeckelt bei Zoom. */
@@ -149,6 +152,46 @@ export class WorldView {
       ctx.strokeRect(this.offX + x * this.cell - 0.5, this.offY + y * this.cell - 0.5, this.cell + 1, this.cell + 1);
       ctx.lineWidth = 1;
     };
+    // Handelsrouten zwischen Tor-Kolonien (Bögen) + Torstationen.
+    // Muss vor Hover/Auswahl stehen, damit die Markierungen lesbar bleiben.
+    if (state.planetColonies && state.planetColonies.length) {
+      const routes = planetRoutes(state.planetColonies, w, h);
+      for (const route of routes) {
+        ctx.strokeStyle = 'rgba(34,211,238,0.75)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        route.points.forEach((p, i) => {
+          const sx = this.offX + (p.x + 0.5) * this.cell;
+          const sy = this.offY + (p.y + 0.5) * this.cell;
+          if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
+      }
+      for (const c of state.planetColonies) {
+        if (!c.gate) continue;
+        const cx = this.offX + (c.tileX + 0.5) * this.cell;
+        const cy = this.offY + (c.tileY + 0.5) * this.cell;
+        const r = colonyMarkerRadius(this.cell);
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 1.35, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        if (this.cell >= 10) {
+          ctx.font = '10px sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillStyle = 'rgba(0,0,0,0.65)';
+          ctx.fillText('Tor', cx + r * 1.5 + 2, cy - r * 0.9 + 1);
+          ctx.fillStyle = '#a5f3fc';
+          ctx.fillText('Tor', cx + r * 1.5 + 2, cy - r * 0.9);
+        }
+      }
+    }
+
     outline(state.hoverTile, '#57c7ff', 1);
     outline(state.selectedTile, '#ffb454', 2);
 

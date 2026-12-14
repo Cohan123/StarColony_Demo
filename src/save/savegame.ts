@@ -11,6 +11,7 @@ import type { FieldMaps } from '../worldgen/fields';
 import type { LocalMap } from '../local/localMap';
 import { expandLandingTile } from '../local/localMap';
 import { newColony, type ColonyState } from '../colony/simulation';
+import { refreshPlanetNetwork } from '../planet/planetNetwork';
 
 export interface SerializedWorld {
   params: WorldGenParams;
@@ -139,6 +140,8 @@ export function landAt(state: GameState, tileIndex: number): LocalMap {
   state.landingTileIndex = tileIndex;
   state.local = local;
   state.colony = newColony();
+  // Frische Kolonie: Tor-Status (noch keine Straßen) ins Planetennetz schreiben.
+  refreshPlanetNetwork([{ local, colony: state.colony }], world.seeds.world);
   return local;
 }
 

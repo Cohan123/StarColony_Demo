@@ -51,6 +51,12 @@ export interface ColonyState {
   buildings: PlacedBuilding[];
   /** Straßen-Zellen (1×1, Kosten in `ROAD_COST_ORE`). Ältere Spielstände: Feld fehlt → wird per `roadList` migriert. */
   roads: RoadCell[];
+  /**
+   * Interplanetare Anbindung dieser Kolonie (wird beim Laden/Landen nach
+   * `planetNetwork.ts` gesetzt; fehlt in alten Spielständen). Feuert den
+   * Handels-Tick (s. `tickColony`).
+   */
+  planetNetwork?: { connectedColonies: number; seed: number };
   nextBuildingId: number;
 }
 
@@ -59,6 +65,14 @@ export const ROAD_COST_ORE = 1;
 
 export function newColony(): ColonyState {
   return { tick: 0, ore: 120, goods: 60, population: 6, buildings: [], roads: [], nextBuildingId: 1 };
+}
+
+/** Deterministischer Tick-Hash für Handels-Ereignisse (kein Math.random). */
+export function hashTick(seed: number, tick: number): number {
+  let h = (seed ^ Math.imul(tick + 1, 2654435761)) >>> 0;
+  h = (h ^ (h >>> 13)) >>> 0;
+  h = Math.imul(h, 1274126177) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
 }
 
 /** Straßenliste (migriert alte Spielstände ohne `roads`-Feld). */
@@ -251,6 +265,8 @@ export interface TickReport {
   energyNet: number;
   /** Gebäude mit Straßenverbindung zu mindestens einem anderen Gebäude. */
   connectedBuildings: number;
+  /** Güter aus interplanetarem Handel (Tor-Routen), 0 ohne Verbindung. */
+  tradeGoods: number;
 }
 
 /** Ein Tag Simulationszeit. Mutiert den Zustand deterministisch. */
@@ -264,6 +280,16 @@ export function tickColony(s: ColonyState, local: LocalMap): TickReport {
     const members = components.get(componentOf.get(buildingId)!) ?? [];
     return members.some((id) => s.buildings.find((b) => b.id === id)?.type === 'MINE');
   };
+  // Interplanetare Routen (Tor-Anschlüsse): Kolonie mit Tor ist per
+  // Planetennetz mit anderen Tor-Kolonien verbunden (s. planetRoutes in
+  // planetNetwork.ts). Effekte im Tick: gelegentlicher Güterhandel mit
+  // befreundeten Kolonien (deterministisch aus Tick + Kolonie-Seed).
+  const planet = s.planetNetwork;
+  let tradeGoods = 0;
+  if (planet && planet.connectedColonies >= 1) {
+    const h = hashTick(planet.seed, s.tick);
+    if (h % 5 === 0) tradeGoods = 2 + (h % 3); // alle ~5 Tage: +2..4 Güter vom Handel
+  }
 
   let mined = 0;
   for (const b of s.buildings) {
@@ -297,5 +323,7 @@ export function tickColony(s: ColonyState, local: LocalMap): TickReport {
     popDelta = 1;
   }
 
-  return { minedOre: mined, producedGoods: produced, populationDelta: popDelta, energyNet: net, connectedBuildings: connected.size };
+  if (tradeGoods > 0) s.goods = Math.min(cap, s.goods + tradeGoods);
+
+  return { minedOre: mined, producedGoods: produced, populationDelta: popDelta, energyNet: net, connectedBuildings: connected.size, tradeGoods };
 }

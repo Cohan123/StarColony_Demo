@@ -66,6 +66,18 @@ Durchfluss von/zu Fluss-Nachbartiles), Seen als Teich um die Tile-Mitte
 (relatives See-Level + Radius) bzw. Ufer-Ellipse bei See-Nachbarn, Ozean
 über Höhen-Schwelle plus Uferstreifen bei Ozean-Nachbarn (`localMap.ts`).
 
+Führt eine Straße bis an den Rand der lokalen Karte (48×48), entsteht
+dort eine **Anschlussstelle (Tor)** zur Planetenoberfläche
+(`src/planet/planetNetwork.ts`): Cyan-Pfeilring an der Randzelle,
+Torstation (Ring) am Kolonie-Tile auf der Planet/Embark-Karte.
+Kolonien mit Toren sind paarweise per Handelsroute (gestrichelter
+Bogen) verbunden — verbundene Kolonien erhalten im Tag-Tick
+periodisch Handelsgüter (deterministisch). Routen-Status steht im
+Welt-Panel („Planetennetz“, Tor-Zellen/Routen je Kolonie) und im
+Kolonie-Panel („Tor-Anschluss“). Aktuell führt ein Spielstand eine
+aktive Kolonie; die Datenstruktur trägt bereits mehrere
+Außenposten (Mehrkolonien-Erweiterung).
+
 Die Planet/Embark-Karte zeigt die gegründete Kolonie als Cyan-Symbol
 (Rhombus mit Kern; Flagge + „Kolonie“-Label bei Zellen ≥ 12 px) am
 Landeplatz-Tile, solange die Kolonie existiert. Im Panel steht dazu
