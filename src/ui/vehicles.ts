@@ -13,6 +13,7 @@ import {
   type ColonyState, type PlacedBuilding,
 } from '../colony/simulation';
 import type { LocalMap } from '../local/localMap';
+import { topLevelForTile } from './zlevels';
 import type { PlanetRoute } from '../planet/planetNetwork';
 
 export type CargoKind = 'ore' | 'goods' | 'food';
@@ -207,6 +208,18 @@ export function vehiclePose(trip: VehicleTrip, timeSec: number): VehiclePose {
   if (!loaded) { dx = -dx; dy = -dy; }
   const len = Math.hypot(dx, dy) || 1;
   return { x: px, y: py, dirX: dx / len, dirY: dy / len, loaded };
+}
+
+/**
+ * Sichtbarkeit eines Bodenfahrzeugs: nur auf der Ebene seiner aktuellen
+ * Zelle (Bodenfahrzeuge am Boden). Im Nebel (Oberfläche eine Ebene tiefer),
+ * im Himmel darüber und unterirdisch ist es NICHT sichtbar — Flug-/Unter-
+ * grundfahrzeuge sind eigene, noch nicht implementierte Kategorien.
+ */
+export function vehicleVisibleOnLevel(pose: VehiclePose, local: LocalMap, viewLevel: number): boolean {
+  const cx = Math.floor(pose.x), cy = Math.floor(pose.y);
+  if (cx < 0 || cy < 0 || cx >= local.width || cy >= local.height) return false;
+  return topLevelForTile(local.tiles[cy * local.width + cx]) === viewLevel;
 }
 
 /** Shuttle-Position entlang einer Routen-Bézier (Ping-Pong, deterministischer Offset). */

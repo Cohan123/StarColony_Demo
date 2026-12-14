@@ -98,6 +98,11 @@ sich **manuelle Logistikrouten** anlegen (Werkzeug „Logistikroute“:
 Quelle → Ziel klicken; nur mit existierendem Straßenpfad, Liste +
 Entfernen im Panel). Auf Planetenrouten pendeln Shuttles — alles
 deterministische Funktionen der Zeit (`src/ui/vehicles.ts`).
+Bodenfahrzeuge sind **nur auf ihrer Boden-Ebene sichtbar** (Zelle trägt
+die Fahrt: Oberfläche = ihre Ebene) — im Nebel darüber, im Himmel und
+unterirdisch bleiben sie ausgeblendet (Flug-/Untergrundfahrzeuge sind
+eigene, noch nicht implementierte Kategorien; Planeten-Shuttles sind
+davon ausgenommen und fliegen immer auf den Routen).
 Routen-Status steht im Welt-Panel („Kolonien & Planetennetz“) und
 im Kolonie-Panel („Tor-Anschluss“).
 

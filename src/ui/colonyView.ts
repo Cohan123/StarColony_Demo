@@ -12,7 +12,7 @@ import {
   clampLevel, defaultLevel, levelLabel, topLevelForTile, undergroundKind, cellVisibility,
 } from './zlevels';
 import { gateAnchors } from '../planet/planetNetwork';
-import { localTrips, vehiclePose, CARGO_COLORS, type VehicleTrip } from './vehicles';
+import { localTrips, vehiclePose, vehicleVisibleOnLevel, CARGO_COLORS, type VehicleTrip } from './vehicles';
 import { oreTierFor, ORE_TIER_COLORS, type OreTier } from './resources';
 
 // Gebäude haben echte Grundflächen (Mine 2×2, Fabrik/Kraftwerk/Lager 4×4,
@@ -285,6 +285,8 @@ export class ColonyView {
     }
     for (const trip of this.tripsCache.trips) {
       const pose = vehiclePose(trip, timeSec);
+      // Bodenfahrzeuge nur auf ihrer Boden-Ebene sichtbar (nicht im Nebel/Himmel/Untergrund).
+      if (!vehicleVisibleOnLevel(pose, local, this.level)) continue;
       const x = this.offX + pose.x * this.cell;
       const y = this.offY + pose.y * this.cell;
       drawTruck(ctx, x, y, pose.dirX, pose.dirY, this.cell, CARGO_COLORS[trip.kind], pose.loaded);

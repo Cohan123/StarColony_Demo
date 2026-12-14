@@ -6,7 +6,7 @@ import {
   type ColonyState,
 } from '../src/colony/simulation';
 import { applyPlanetTrade } from '../src/planet/planetNetwork';
-import { localTrips, vehiclePose, shuttlePose, hasRoadPath } from '../src/ui/vehicles';
+import { localTrips, vehiclePose, shuttlePose, hasRoadPath, vehicleVisibleOnLevel } from '../src/ui/vehicles';
 import type { PlanetRoute } from '../src/planet/planetNetwork';
 
 function syntheticMap(overrides: (t: LocalTile) => Partial<LocalTile> = () => ({})): LocalMap {
@@ -135,6 +135,24 @@ describe('Manuelle Logistikrouten & Mehrfach-Belieferung', () => {
     // Entfernen
     if (ok.ok) expect(removeManualRoute(c, ok.route.id)).toBe(true);
     expect(manualRoutes(c)).toHaveLength(0);
+  });
+});
+
+describe('Fahrzeug-Sichtbarkeit nach Ebene', () => {
+  it('Bodenfahrzeug nur auf seiner Boden-Ebene (nicht Nebel/Himmel/Untergrund)', () => {
+    // Karte: links Elevation 200 (Band +1), rechts Elevation 120 (Band 0)
+    const local = syntheticMap((t) => (t.x >= 7 ? { elevation: 120 } : { elevation: 200 }));
+    const poseLeft = { x: 2.5, y: 5.5, dirX: 1, dirY: 0, loaded: true };
+    const poseRight = { x: 9.5, y: 5.5, dirX: 1, dirY: 0, loaded: true };
+    // Linke Zelle Oberfläche +1: sichtbar nur auf Ebene +1
+    expect(vehicleVisibleOnLevel(poseLeft, local, 1)).toBe(true);
+    expect(vehicleVisibleOnLevel(poseLeft, local, 2)).toBe(false);  // Nebel-Ebene darüber
+    expect(vehicleVisibleOnLevel(poseLeft, local, 0)).toBe(false);  // unterirdisch
+    expect(vehicleVisibleOnLevel(poseLeft, local, -3)).toBe(false);
+    // Rechte Zelle Oberfläche 0
+    expect(vehicleVisibleOnLevel(poseRight, local, 0)).toBe(true);
+    expect(vehicleVisibleOnLevel(poseRight, local, 1)).toBe(false);
+    expect(vehicleVisibleOnLevel(poseRight, local, -1)).toBe(false);
   });
 });
 
